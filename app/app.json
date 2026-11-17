@@ -1,0 +1,16 @@
+{
+  "package_id": "com.taky.ghost",
+  "edition": "202601",
+  "name": "Ghost",
+  "version": "0.1.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Talks only to your own Ghost brain on your PC, through your private Tailscale network, for AI answers and your data.",
+      "whitelist": ["https://YOUR-PC.YOUR-TAILNET.ts.net"]
+    }
+  ],
+  "supported_languages": ["en"]
+}

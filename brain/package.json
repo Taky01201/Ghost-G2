@@ -1,0 +1,11 @@
+{
+  "name": "ghost-g2-brain",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Runs on your PC: holds the OpenAI key, answers the glasses app, keeps a local log.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

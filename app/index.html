@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
+    <title>Ghost</title>
+    <style>
+      html, body {
+        margin: 0;
+        background: #232323;
+        color: #e5e5e5;
+        font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        touch-action: manipulation;
+        -webkit-text-size-adjust: 100%;
+        overscroll-behavior: none;
+      }
+      #app { max-width: 560px; margin: 0 auto; padding: 16px; box-sizing: border-box; display: grid; gap: 14px; }
+      h1 { margin: 0; font-size: 22px; color: #6ef0a8; }
+      h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #a3a3a3; }
+      header p, .hint { margin: 4px 0 0; color: #a3a3a3; font-size: 13px; }
+      section { background: #2c2c2c; border-radius: 12px; padding: 14px; display: grid; gap: 8px; }
+      input, textarea, select {
+        width: 100%; box-sizing: border-box; background: #1b1b1b; color: #e5e5e5;
+        border: 1px solid #3a3a3a; border-radius: 8px; padding: 10px; font: inherit;
+      }
+      label { display: grid; gap: 4px; font-size: 13px; color: #a3a3a3; }
+      button { background: #6ef0a8; color: #0b1a12; border: 0; border-radius: 8px; padding: 10px 14px; font: 600 15px system-ui; }
+      button.small { background: #3a3a3a; color: #e5e5e5; padding: 6px 10px; font-size: 13px; }
+      form { display: flex; gap: 8px; }
+      ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+      li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .done { color: #777; text-decoration: line-through; }
+    </style>
+  </head>
+  <body>
+    <div id="app">Starting Ghost...</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
