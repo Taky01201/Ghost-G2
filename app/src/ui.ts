@@ -1,6 +1,7 @@
 // Draws screens on the lens. Every screen is the same two text containers:
 //   head: one dim line at the top (title + status)
-//   body: 9 lines below it, which captures all input.
+//   body: 8 lines below it
+//   touch: an empty box behind both that receives all input
 // We draw lists ourselves (a "▶" cursor) instead of the firmware list, so the
 // selection survives updates and every change goes through the fast, flicker-free
 // textContainerUpgrade path. A full rebuild only happens once, at start.
@@ -26,6 +27,7 @@ export const BODY_LINES = Math.floor((H - HEAD_H - 2 * PAD) / LINE_H) - 1 // 8
 
 const HEAD = { containerID: 1, containerName: 'head' }
 const BODY = { containerID: 2, containerName: 'body' }
+const TOUCH = { containerID: 3, containerName: 'touch' }
 
 export class Ui {
   private ready: Promise<boolean>
@@ -37,41 +39,45 @@ export class Ui {
   }
 
   private async create(): Promise<boolean> {
+    // Swipes go to an EMPTY full-screen box behind everything. The glasses animate the box that
+    // receives swipes (their own scrolling); because it is empty, that movement is invisible.
+    // The text sits in boxes that never receive input, so only Ghost changes them, a page at a time.
+    const touch = new TextContainerProperty({
+      xPosition: 0, yPosition: 0, width: W, height: H,
+      borderWidth: 0, borderColor: 0, paddingLength: 0,
+      ...TOUCH, content: ' ', isEventCapture: 1, zOrderIndex: 1,
+    })
     const head = new TextContainerProperty({
       xPosition: 0, yPosition: 0, width: W, height: HEAD_H,
       borderWidth: 0, borderColor: 0, paddingLength: PAD,
-      ...HEAD, content: ' ', textColor: 2, isEventCapture: 0,
+      ...HEAD, content: ' ', textColor: 2, isEventCapture: 0, zOrderIndex: 2,
     })
     const body = new TextContainerProperty({
       xPosition: 0, yPosition: HEAD_H, width: W, height: H - HEAD_H,
       borderWidth: 0, borderColor: 0, paddingLength: PAD,
-      ...BODY, content: ' ', isEventCapture: 1,
+      ...BODY, content: ' ', isEventCapture: 0, zOrderIndex: 3,
     })
+    const textObject = [touch, head, body]
     const result = await this.bridge.createStartUpPageContainer(
-      new CreateStartUpPageContainer({ containerTotalNum: 2, textObject: [head, body] }),
+      new CreateStartUpPageContainer({ containerTotalNum: 3, textObject }),
     )
     if (result === StartUpPageCreateResult.success) return true
     // The start page can only be created once per run. After a page reload (dev hot-reload,
     // or the WebView coming back) it already exists, so rebuild it instead.
     const rebuilt = await this.bridge.rebuildPageContainer(
-      new RebuildPageContainer({ containerTotalNum: 2, textObject: [head, body] }),
+      new RebuildPageContainer({ containerTotalNum: 3, textObject }),
     )
     if (!rebuilt) console.error('Ghost: could not create or rebuild the page', result)
     return rebuilt
   }
 
   /** Draw a screen. Unchanged parts are not sent again. Writes are serialized (no races on fast taps). */
-  draw(head: string, body: string, resetScroll = false): Promise<unknown> {
+  draw(head: string, body: string): Promise<unknown> {
     this.queue = this.queue.then(async () => {
       if (!(await this.ready)) return
       if (head !== this.last.head) {
         await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...HEAD, content: head || ' ' }))
         this.last.head = head
-      }
-      if (resetScroll && body !== this.last.body) {
-        // The glasses keep their own scroll position inside a text box. Emptying the box first
-        // puts it back at the top, so new long text starts at its first line.
-        await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: ' ' }))
       }
       if (body !== this.last.body) {
         await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: body || ' ' }))

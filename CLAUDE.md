@@ -40,8 +40,10 @@ via `tailscale serve`). AI is only called when he presses send. Data stays on hi
 ## Rules
 - Input goes through `app/src/input.ts` → actions (`up/down/select/back/hold/holdEnd`). Screens never
   check the device: glasses touchpad and R1 send the same events (source differs).
+- Input is captured by an EMPTY full-screen text box behind the text (the firmware animates the capturing box
+  on swipes; empty = invisible). Never make a box that shows text the capturing one.
 - Lists are drawn by us in the body text container (`▶` cursor) so selection survives updates; text
-  updates use `textContainerUpgrade` (fast, flicker-free). Layout: head line (36 px) + body (9 lines of 27 px).
+  updates use `textContainerUpgrade` (fast, flicker-free). Layout: head line (36 px) + body (8 lines of 27 px, wrapped narrower than the box so it never overflows).
 - Wrap/measure text with `@evenrealities/pretext` (`app/src/glyph.ts`), Even's real glyph widths.
 - Never put secrets in the repo. Keys live in `brain/.env` (gitignored) and the phone page.
 - Ask before adding dependencies.
@@ -75,6 +77,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.3.1 (2026-11-24): Taki: "I swipe down and the whole text moves up a bit and then clicks to the next page".
+The firmware animates the text box that RECEIVES swipes. Fix: input goes to an empty full-screen text box
+(`touch`, z 1, isEventCapture 1); head and body never capture input (z 2/3), so they never move.
+Long press in the reader = "Go to page": every page 1..N with its first words, cursor on the current page.
+NOT yet confirmed on real glasses.
+
 0.3.0 (2026-11-24): reader and AI answers are PAGES, not scrolling. Taki found scrolling broken on the real
 glasses ("half phone scroll, half PS5 menu"): a captured text box that holds more than fits is scrolled by the
 firmware itself (1 line per swipe, scroll bar, events only at the ends), which mixed with our own moves.

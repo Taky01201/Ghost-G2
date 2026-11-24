@@ -8,7 +8,7 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.3.0'
+export const VERSION = '0.3.1'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -213,39 +213,15 @@ export class App {
       saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
       this.draw()
     }
-    /**
-     * Jump to any page in a few steps: a list of ranges (1-10, 11-20... or 1-100, 101-200... for long
-     * documents), then the pages of the chosen range, each with its first words.
-     */
-    const pickPage = (lo: number, hi: number) => {
-      const { lines, pages } = get()
-      const count = hi - lo + 1
-      if (count <= 12) {
-        this.push(this.menu(`PAGES ${lo}-${hi}`, () => Array.from({ length: count }, (_, k) => {
-          const n = lo + k
-          const first = lines.slice(pages[n - 1], pages[n - 1] + BODY_LINES).find(l => l.trim()) || ''
-          return { label: `${n}   ${first}`, act: () => { this.popTo(reader); show(n - 1) } }
-        })))
-        return
-      }
-      let size = 10
-      while (Math.ceil(count / size) > 12) size *= 10
-      const ranges: Array<[number, number]> = []
-      for (let a = lo; a <= hi; a += size) ranges.push([a, Math.min(hi, a + size - 1)])
-      this.push(this.menu(lo === 1 && hi === pages.length ? 'GO TO PAGE' : `PAGES ${lo}-${hi}`,
-        () => ranges.map(([a, b]) => ({ label: a === b ? `Page ${a}` : `Pages ${a}-${b}`, act: () => pickPage(a, b) }))))
-    }
+    /** Long press: every page from 1 to the last, with its first words. Starts at the current page. */
     const contents = () => {
-      const { lines, heads, pages } = get()
-      const jump = (line: number) => { this.pop(); show(pageOf(pages, line)) }
-      this.push(this.menu('CONTENTS', () => [
-        { label: 'Go to page...', act: () => pickPage(1, pages.length) },
-        { label: 'First page', act: () => jump(0) },
-        ...heads.map(h => ({ label: '  '.repeat(h.h - 1) + h.t, act: () => jump(h.line) })),
-        ...[25, 50, 75].map(p => ({ label: `Go to ${p}%`, act: () => jump(Math.round(lines.length * p / 100)) })),
-        { label: 'Last page', act: () => jump(lines.length - 1) },
-        { label: 'Keep reading', act: () => this.pop() },
-      ]))
+      const { lines, pages } = get()
+      const list = this.menu('GO TO PAGE', () => pages.map((from, i) => {
+        const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
+        return { label: `${i + 1}   ${first}`, act: () => { this.popTo(reader); show(i) } }
+      }), () => `${pages.length} pages`)
+      list.sel = page
+      this.push(list)
     }
     const reader: Screen & { docId: string } = {
       docId: doc.id,
