@@ -81,7 +81,7 @@ screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent backgro
 The firmware animates the text box that RECEIVES swipes. Fix: input goes to an empty full-screen text box
 (`touch`, z 1, isEventCapture 1); head and body never capture input (z 2/3), so they never move.
 Long press in the reader = "Go to page": every page 1..N with its first words, cursor on the current page.
-NOT yet confirmed on real glasses.
+CONFIRMED on Taki's real G2 (2026-11-24): page turns clean, no slide. Keep this pattern for every screen.
 
 0.3.0 (2026-11-24): reader and AI answers are PAGES, not scrolling. Taki found scrolling broken on the real
 glasses ("half phone scroll, half PS5 menu"): a captured text box that holds more than fits is scrolled by the
