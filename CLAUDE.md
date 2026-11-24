@@ -78,6 +78,10 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.3 (2026-11-24): Taki: documents should ALWAYS open at the top ("simple, no memory"). `doc.top` is no longer read or
+saved. Open question to him: in Pages with picture sizes the page seems to "step" (likely the 4 tiles arriving one by
+one); asked whether Normal pages are clean and whether to send tiles together and/or blank first. Not changed yet.
+
 0.8.2 (2026-11-24): Taki: "can you make tinier letters?" Two more picture sizes: Micro 12 px (~18 lines), Nano 10 px
 (~22 lines). Default stays Tiny. Nano checked in the simulator (sharp there); real-lens readability unknown.
 

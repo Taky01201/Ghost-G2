@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.2'
+export const VERSION = '0.8.3'
 
 interface Screen {
   render(): { head: string; body: Body }
@@ -445,11 +445,11 @@ export class App {
   }
 
   /**
-   * Read a document (see textView: pages or scroll, text size). Your place is remembered.
+   * Read a document (see textView: pages or scroll, text size). It always opens at the top.
    * A line starting with ">>" in the file is a jump point: the long press menu lists them first.
    */
   readerScreen(doc: Doc): Screen & { docId: string } {
-    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    // Always opens at the top of the file (Taki's choice: no remembered place).
     const view = this.textView({
       title: () => doc.name,
       menuTitle: 'READING',
@@ -458,12 +458,7 @@ export class App {
         const jumps = l.heads.filter(h => h.h === MARK_H).map(h => ({ label: '» ' + h.t, line: h.line }))
         return { lines: l.lines, pages: paginate(l.lines, per, l.heads.map(h => h.line)), jumps }
       },
-      start: () => Math.max(0, doc.top || 0),
-      onMove: top => {
-        doc.top = top
-        clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
-      },
+      start: () => 0,
     })
     return Object.assign(view, { docId: doc.id })
   }
