@@ -9,10 +9,10 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.7.1'
+export const VERSION = '0.8.0'
 
 interface Screen {
-  render(): { head: string; body: string | HTMLCanvasElement }
+  render(): { head: string; body: Body }
   on(action: Action): void
   /** Optional: own long-press behaviour (otherwise the quick bar opens). */
   hold?(): void
@@ -219,6 +219,7 @@ export class App {
       { label: 'ChatGPT', act: () => this.push(this.chatsScreen()) },
       { label: 'Shopping list', act: () => this.push(this.shopScreen()) },
       { label: 'Status', act: () => this.push(this.statusScreen()) },
+      { label: 'Settings', act: () => this.push(this.settingsScreen()) },
     ]), { kind: 'home' as const })
   }
 
@@ -294,14 +295,15 @@ export class App {
   }
 
   /**
-   * Long text on the lens: a document or a chat. Chosen with a long press (remembered for both):
-   *   PAGES, or SCROLL, which flows line by line like a phone (normal text size only), and
-   *   TEXT SIZE: Normal = the glasses' own font (8 lines); Medium / Small / Tiny = the page is
-   *   drawn on the phone with a smaller font and sent as a picture (about 10 / 12 / 14 lines).
-   *   Pages:  swipe down / tap = next page, swipe up = previous page
-   *   Scroll: a swipe glides (more swipes = further, faster), tap stops it anywhere;
-   *           tap while stopped = flow by itself (teleprompter), tap again to stop
-   *   double tap = back   long press = reading menu, extra items, every page
+   * Long text on the lens: a document or a chat. How it reads is set in Settings (home menu),
+   * shared by documents and chats:
+   *   PAGES:  swipe down / tap = next page, swipe up = previous page
+   *   SCROLL: the glasses scroll the text THEMSELVES (smooth, like a phone). Ghost hands them about
+   *           25 lines at a time; at the end of those, the next swipe loads the next part
+   *           (normal text size only: the glasses can't scroll a picture)
+   *   TEXT SIZE: Normal = the glasses' own font (8 lines); Medium / Small / Tiny = the page is drawn
+   *           on the phone with a smaller font and sent as a picture (about 10 / 11 / 14 lines)
+   *   double tap = back   long press = your ">>" markers (and a chat's own items)
    */
   textView(o: {
     title: () => string
@@ -318,11 +320,10 @@ export class App {
     atEnd?: () => void
     extra?: (close: () => void) => Array<{ label: string; act: () => void }>
   }): TextView {
-    const size = (): TextSize => (TEXT_SIZES.some(t => t.id === this.settings.textSize) ? this.settings.textSize as TextSize : 'normal')
-    const mode = (): 'page' | 'flow' =>
-      size() !== 'normal' || !this.settings.readMode || this.settings.readMode === 'page' ? 'page' : 'flow'
+    const size = () => textSize(this.settings)
+    const mode = () => readMode(this.settings)
     let cache: { key: string; size: TextSize; b: Built } | null = null
-    let flow: Flow
+    let top = 0 // first line shown (page start, or start of the scroll part)
     const get = (): Built => {
       const sz = size()
       const key = sz + '|' + (o.version?.() ?? '')
@@ -331,39 +332,43 @@ export class App {
       const b = spec.px ? o.build(t => pictureWrap(t, spec.px!), pictureLines(spec.px)) : o.build(wrapBody, BODY_LINES)
       const before = cache
       cache = { key, size: sz, b }
-      if (before && flow) {
-        if (before.size !== sz) {
-          // same place in the text, measured in the new size's lines
-          flow.top = Math.round((flow.top / Math.max(1, before.b.lines.length)) * b.lines.length)
-        } else {
-          const t = o.changed?.(b)
-          if (t !== undefined) { flow.stop(); flow.top = t }
-        }
+      if (before) {
+        if (before.size !== sz) top = Math.round((top / Math.max(1, before.b.lines.length)) * b.lines.length)
+        else { const t = o.changed?.(b); if (t !== undefined) top = t }
       }
       return b
     }
-    const maxTop = () => Math.max(0, get().lines.length - BODY_LINES)
-    const moved = () => { o.onMove?.(flow.top); return this.draw() }
-    flow = new Flow(o.start(get()), maxTop, moved)
-    const pageNow = () => pageOf(get().pages, flow.top)
+    top = o.start(get())
+    const moved = () => { o.onMove?.(top); return this.draw() }
+    const pageNow = () => pageOf(get().pages, top)
     const goPage = (n: number) => {
       const { pages } = get()
-      flow.top = pages[Math.min(Math.max(0, n), pages.length - 1)]
+      top = pages[Math.min(Math.max(0, n), pages.length - 1)]
       void moved()
     }
-    const atEnd = () => (mode() === 'page' ? pageNow() >= get().pages.length - 1 : flow.top >= maxTop())
+    /** The scroll part that starts at `from`: as many lines as one text update can hold. */
+    const partEnd = (from: number) => {
+      const { lines } = get()
+      let end = from, n = 0
+      while (end < lines.length && n + bytes(lines[end]) <= SCROLL_BYTES) { n += bytes(lines[end]); end++ }
+      return Math.max(end, Math.min(from + 1, lines.length))
+    }
+    /** Start of the part that ends just after `line` (going back). */
+    const partBefore = (line: number) => {
+      const { lines } = get()
+      let from = Math.min(line, lines.length), n = 0
+      while (from > 0 && n + bytes(lines[from - 1]) <= SCROLL_BYTES) { n += bytes(lines[from - 1]); from-- }
+      return from
+    }
+    const atEnd = () => (mode() === 'page' ? pageNow() >= get().pages.length - 1 : partEnd(top) >= get().lines.length)
+    let lastPart = 0
     const view: TextView = {
-      flow,
       newest: () => get().newest ?? 0,
-      jump: line => {
-        flow.stop()
-        flow.top = Math.max(0, line) // the view clamps it to the end
-        void moved()
-      },
+      jump: line => { top = Math.max(0, Math.min(line, get().lines.length - 1)); void moved() },
       render: () => {
         const { lines, pages } = get()
         const spec = TEXT_SIZES.find(t => t.id === size())!
-        let body: string | HTMLCanvasElement, pos: string
+        let body: Body, pos: string
         if (mode() === 'page') {
           const p = pageNow()
           pos = `${p + 1}/${pages.length}`
@@ -371,65 +376,63 @@ export class App {
           const to = Math.min(pages[p + 1] ?? lines.length, from + (spec.px ? pictureLines(spec.px) : BODY_LINES))
           body = spec.px ? drawPicture(lines.slice(from, to), spec.px) : pageText(lines, pages, p)
         } else {
-          const max = maxTop()
-          flow.top = Math.min(flow.top, max)
-          body = lines.slice(flow.top, flow.top + BODY_LINES).join('\n').replace(/\n+$/, '')
-          pos = (max ? Math.round((flow.top / max) * 100) : 100) + '%' + (flow.auto ? ' ▶' : '')
+          top = Math.min(top, Math.max(0, lines.length - 1))
+          body = { scroll: lines.slice(top, partEnd(top)).join('\n').replace(/\n+$/, '') || ' ' }
+          pos = (lines.length ? Math.round((top / lines.length) * 100) : 0) + '%'
         }
         return { head: headLine(fit(o.title(), INNER_W - 150), `${pos}  ${clock()}`), body }
       },
       on: a => {
-        if (a === 'back') { flow.stop(); this.pop(); return }
+        if (a === 'back') { this.pop(); return }
         if (mode() === 'page') {
           if (a === 'down') { if (!atEnd()) goPage(pageNow() + 1) }
           else if (a === 'up') { if (pageNow() > 0) goPage(pageNow() - 1) }
           else if (a === 'select') { if (atEnd()) o.atEnd?.(); else goPage(pageNow() + 1) }
           return
         }
-        if (a === 'down') flow.flick(1)
-        else if (a === 'up') flow.flick(-1)
-        else if (a === 'select') {
-          if (flow.moving) { flow.stop(); void this.draw() }
-          else if (atEnd() && o.atEnd) o.atEnd()
-          else flow.toggleAuto()
-        }
+        // Scroll: the glasses scroll by themselves and only tell us when you swipe past an end.
+        // One swipe can report the end twice: ignore repeats right after a new part was loaded.
+        if ((a === 'down' || a === 'up') && Date.now() - lastPart < 700) return
+        const load = (line: number) => { top = line; lastPart = Date.now(); void moved() }
+        const next = () => load(Math.max(top + 1, partEnd(top) - 2)) // keep 2 lines for context
+        if (a === 'down') { if (!atEnd()) next() }
+        else if (a === 'up') { if (top > 0) load(partBefore(top + 2)) }
+        else if (a === 'select') { if (atEnd()) o.atEnd?.(); else next() }
       },
       hold: () => {
-        flow.stop()
-        const { lines, pages } = get()
         const close = () => this.popTo(view)
-        const setMode = (m: 'page' | 'flow') => {
-          this.settings.readMode = m
-          if (m === 'flow') this.settings.textSize = 'normal' // scrolling needs the glasses' own text
-          void this.saveSettings()
-          close()
-          if (mode() === 'page') goPage(pageNow())
-        }
-        const setSize = (t: TextSize) => {
-          this.settings.textSize = t
-          void this.saveSettings()
-          close()
-          if (mode() === 'page') goPage(pageNow())
-        }
-        const dot = (on: boolean) => (on ? '● ' : '○ ')
         const extra = o.extra?.(close) ?? []
         const jumps = (get().jumps ?? []).map(j => ({ label: j.label, act: () => { close(); view.jump(j.line) } }))
-        const list = this.menu(o.menuTitle, () => [
-          { label: dot(mode() === 'page') + 'Pages', act: () => setMode('page') },
-          { label: dot(mode() === 'flow') + 'Scroll (flows like a phone, normal text)', act: () => setMode('flow') },
-          ...TEXT_SIZES.map(t => ({ label: dot(size() === t.id) + `Text: ${t.label}`, act: () => setSize(t.id) })),
-          ...extra,
-          ...jumps,
-          ...pages.map((from, i) => {
-            const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
-            return { label: `${i + 1}   ${first}`, act: () => { close(); view.jump(from) } }
-          }),
-        ], () => `${pages.length} pages`)
-        list.sel = 2 + TEXT_SIZES.length + extra.length + jumps.length + pageNow()
+        // Only your own ">>" lines (Taki's rule), plus the screen's extras (chats).
+        const items = [...extra, ...jumps]
+        if (!items.length) items.push({ label: '(no ">>" lines in this file)', act: () => close() })
+        // cursor on the last marker before where you are
+        let sel = extra.length
+        ;(get().jumps ?? []).forEach((j, i) => { if (j.line <= top) sel = extra.length + i })
+        const list = this.menu(o.menuTitle, () => items)
+        list.sel = Math.min(sel, items.length - 1)
         this.push(list)
       },
     }
     return view
+  }
+
+  /** Settings (home menu): how documents and chats read. Tap an option to choose it. */
+  settingsScreen(): Screen {
+    const dot = (on: boolean) => (on ? '● ' : '○ ')
+    const set = (k: 'readMode' | 'textSize', v: string) => {
+      this.settings[k] = v
+      // the glasses can only scroll their own text: Scroll means Normal size, a small size means Pages
+      if (k === 'readMode' && v === 'scroll') this.settings.textSize = 'normal'
+      if (k === 'textSize' && v !== 'normal') this.settings.readMode = 'page'
+      void this.saveSettings()
+      this.draw()
+    }
+    return this.menu('SETTINGS', () => [
+      { label: dot(readMode(this.settings) === 'page') + 'Pages', act: () => set('readMode', 'page') },
+      { label: dot(readMode(this.settings) === 'scroll') + 'Scroll', act: () => set('readMode', 'scroll') },
+      ...TEXT_SIZES.map(t => ({ label: dot(textSize(this.settings) === t.id) + 'Text: ' + t.label, act: () => set('textSize', t.id) })),
+    ])
   }
 
   docsScreen(): Screen {
@@ -560,11 +563,22 @@ export class App {
   }
 }
 
-// ---------- flowing scroll ----------
-// The lens can only move text by whole lines (the SDK has no pixel offset for text), so "smooth"
-// means one line at a time, quickly, slowing down at the end like a flick on a phone.
+export type TextView = Screen & { jump(line: number): void; newest(): number }
+export type Body = string | HTMLCanvasElement | { scroll: string }
 
-export type TextView = Screen & { flow: Flow; jump(line: number): void; newest(): number }
+/** One scroll part: what a single text update can hold. The docs say 2000 characters, but Even's
+ *  simulator refuses more than 999 BYTES, so stay under that (about 14 lines). */
+const SCROLL_BYTES = 950
+const enc = new TextEncoder()
+const bytes = (t: string) => enc.encode(t).length + 1 // + the line break
+
+export function readMode(s: Settings): 'page' | 'scroll' {
+  // 'flow' and 'scroll1/3/5' were the older Ghost-driven scroll modes
+  return !s.readMode || s.readMode === 'page' || textSize(s) !== 'normal' ? 'page' : 'scroll'
+}
+export function textSize(s: Settings): TextSize {
+  return TEXT_SIZES.some(t => t.id === s.textSize) ? (s.textSize as TextSize) : 'normal'
+}
 export interface Built {
   lines: string[]
   pages: number[]
@@ -611,63 +625,6 @@ function drawPicture(lines: string[], px: number): HTMLCanvasElement {
   return c
 }
 
-const FLICK_LINES = 6 // one swipe glides this many lines; quick swipes in a row add up
-const AUTO_MS = 1400 // tap-to-flow speed: one line every 1.4 s
-
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-
-export class Flow {
-  private remaining = 0
-  private dir: 1 | -1 = 1
-  private running = false
-  private lastSwipe = 0
-  auto = false
-
-  constructor(public top: number, private max: () => number, private step: () => Promise<unknown>) {}
-
-  get moving(): boolean { return this.remaining > 0 || this.auto }
-
-  /** A swipe: glide in that direction. A swipe the other way while gliding stops it. */
-  flick(dir: 1 | -1): void {
-    this.auto = false
-    const now = Date.now()
-    if (this.remaining > 0 && dir !== this.dir) { this.remaining = 0; this.lastSwipe = now; return }
-    const quick = dir === this.dir && now - this.lastSwipe < 900
-    this.lastSwipe = now
-    this.dir = dir
-    this.remaining = Math.min(80, (quick ? this.remaining : 0) + FLICK_LINES * (quick ? 2 : 1))
-    void this.loop()
-  }
-
-  toggleAuto(): void {
-    this.remaining = 0
-    this.auto = !this.auto
-    this.dir = 1
-    void this.loop()
-  }
-
-  stop(): void { this.remaining = 0; this.auto = false }
-
-  private async loop(): Promise<void> {
-    if (this.running) return
-    this.running = true
-    try {
-      while (this.remaining > 0 || this.auto) {
-        const next = Math.min(Math.max(0, this.top + this.dir), this.max())
-        if (next === this.top) { this.remaining = 0; this.auto = false; break } // reached the start or the end
-        this.top = next
-        if (this.remaining > 0) this.remaining--
-        await this.step() // waits until the glasses have the new text, so it never runs ahead of them
-        const r = this.remaining
-        await sleep(this.auto ? AUTO_MS : r >= 6 ? 40 : 40 + (6 - r) * 30) // ease out at the end
-      }
-    } finally {
-      this.running = false
-      void this.step() // redraw the header (auto mark off)
-    }
-  }
-}
-
 // ---------- pages ----------
 // The lens shows BODY_LINES lines. Long text is cut into pages of exactly that many lines,
 // so a text box never holds more than fits (otherwise the glasses start scrolling it themselves).
@@ -711,13 +668,11 @@ This is a sample document, so you can try the reader right away. Add your own fi
 
 ## Moving around
 
-Two ways to read. Long press to switch; Ghost remembers your choice.
+Swipe down or tap for the next page, swipe up for the previous one. Double tap: back to your documents.
 
-Pages: swipe down or tap for the next page, swipe up for the previous one.
+In Settings (on the home menu) you can switch to Scroll, where the glasses scroll the text smoothly by themselves, and choose a smaller text size to fit more on the screen.
 
-Scroll: swipe and the text flows line by line, like on a phone. Swipe again quickly to go further. Tap to stop it anywhere. Tap again and it flows by itself, slowly, until you tap.
-
-The long press menu also lists every page, so you can jump anywhere.
+Long press while reading lists every page, so you can jump anywhere.
 
 >> Jump points
 

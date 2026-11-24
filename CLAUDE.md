@@ -42,7 +42,8 @@ over Tailscale) is kept for later but the app no longer uses it. AI is only call
 - Input goes through `app/src/input.ts` → actions (`up/down/select/back/hold/holdEnd`). Screens never
   check the device: glasses touchpad and R1 send the same events (source differs).
 - Input is captured by an EMPTY full-screen text box behind the text (the firmware animates the capturing box
-  on swipes; empty = invisible). Never make a box that shows text the capturing one.
+  on swipes; empty = invisible). Never make a box that shows text the capturing one, EXCEPT reading in Scroll mode
+  (0.8.0), where the firmware's own smooth scrolling is wanted.
 - Lists are drawn by us in the body text container (`▶` cursor) so selection survives updates; text
   updates use `textContainerUpgrade` (fast, flicker-free). Layout: head line (36 px) + body (8 lines of 27 px, wrapped narrower than the box so it never overflows).
 - Wrap/measure text with `@evenrealities/pretext` (`app/src/glyph.ts`), Even's real glyph widths.
@@ -77,6 +78,19 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.0 (2026-11-24): Taki: settings out of the long press ("put a setting under Documents / ChatGPT / Shopping list /
+Status"), Ghost-driven scroll was "like 1 fps" (every line = one Bluetooth text update, ~1 s each on his glasses), and
+"only the ones which have the marker". Now:
+- Home → Settings: Pages / Scroll, Text: Normal / Medium / Small / Tiny (Scroll forces Normal, a small size forces Pages).
+- Scroll = the GLASSES' OWN scrolling (smooth): `Ui` 'scroll' mode = head + body with isEventCapture 1 (no touch box);
+  the firmware scrolls the body and only sends SCROLL_BOTTOM/TOP past an end → Ghost loads the next/previous part
+  (keeps 2 lines of context). This is the one place where a text box captures input, on purpose.
+- Text updates: Even's simulator refuses > 999 BYTES ("exceeds limit of 999 bytes") although the docs say 2000, so a
+  scroll part is ≤ 950 UTF-8 bytes (~14 lines). One swipe can report the end twice: repeats within 700 ms are ignored.
+- The Ghost-driven `Flow` class (glide/auto-flow) is gone.
+- Long press in a document lists ONLY the ">>" markers (no page list); in a chat, only Ask a follow-up / Newest message.
+Verified in the simulator (native scroll + next part, settings, menu). Not on the real glasses yet.
+
 0.7.1 (2026-11-24): jump points written in the file, asked by Taki (he declined glasses bookmarks: "only the marker in
 the file"). A line starting with `>>` (`>> Chapter 2`) in .txt / .md / PDF text becomes a marker block (h 9, `MARKER`,
 `splitMarkers` in docs.ts; Markdown's blockquote rule leaves `>>` lines alone). Shown as "» Chapter 2", starts a new

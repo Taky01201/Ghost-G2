@@ -9,6 +9,9 @@
 // Picture mode (small text in documents and chats): the body is a picture drawn on the phone
 // with a smaller font, sent as 4 image tiles (an image box is at most 288x144). Switching
 // between text and picture mode rebuilds the page once.
+//
+// Scroll mode (documents and chats set to Scroll): the BODY box receives the swipes, so the
+// glasses scroll its text themselves, smoothly. It only tells us when you swipe past an end.
 import {
   CreateStartUpPageContainer,
   ImageContainerProperty,
@@ -46,7 +49,7 @@ const TILES = [0, 1, 2, 3].map(i => ({
   x: (i % 2) * TILE_W, y: Math.floor(i / 2) * TILE_H,
 }))
 
-type Mode = 'text' | 'picture'
+type Mode = 'text' | 'picture' | 'scroll'
 
 export class Ui {
   private ready: Promise<boolean>
@@ -80,12 +83,16 @@ export class Ui {
       }))
       return { containerTotalNum: 6, textObject: [touch, head], imageObject }
     }
+    const scroll = mode === 'scroll'
     const body = new TextContainerProperty({
       xPosition: 0, yPosition: HEAD_H, width: W, height: H - HEAD_H,
       borderWidth: 0, borderColor: 0, paddingLength: PAD,
-      ...BODY, content: ' ', isEventCapture: 0, zOrderIndex: 3,
+      ...BODY, content: ' ', isEventCapture: scroll ? 1 : 0, zOrderIndex: 3,
     })
-    return { containerTotalNum: 3, textObject: [touch, head, body] }
+    // exactly one box may capture input: in scroll mode it is the text itself, so no touch box
+    return scroll
+      ? { containerTotalNum: 2, textObject: [head, body] }
+      : { containerTotalNum: 3, textObject: [touch, head, body] }
   }
 
   private async setMode(mode: Mode): Promise<void> {
@@ -140,15 +147,17 @@ export class Ui {
    * Draw a screen: body is text, or a picture (canvas of PIC_W x PIC_H) for small text.
    * Unchanged parts are not sent again. Writes are serialized (no races on fast taps).
    */
-  draw(head: string, body: string | HTMLCanvasElement): Promise<unknown> {
+  draw(head: string, body: string | HTMLCanvasElement | { scroll: string }): Promise<unknown> {
     this.queue = this.queue.then(async () => {
       if (!(await this.ready)) return
-      await this.setMode(typeof body === 'string' ? 'text' : 'picture')
+      const mode: Mode = typeof body === 'string' ? 'text' : body instanceof HTMLCanvasElement ? 'picture' : 'scroll'
+      await this.setMode(mode)
+      const text = typeof body === 'string' ? body : body instanceof HTMLCanvasElement ? '' : body.scroll
       if (head !== this.last.head) {
         await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...HEAD, content: head || ' ' }))
         this.last.head = head
       }
-      if (typeof body !== 'string') {
+      if (body instanceof HTMLCanvasElement) {
         for (let i = 0; i < TILES.length; i++) {
           const tile = document.createElement('canvas')
           tile.width = TILE_W
@@ -156,9 +165,9 @@ export class Ui {
           tile.getContext('2d')!.drawImage(body, -TILES[i].x, -TILES[i].y)
           await this.sendTile(i, tile)
         }
-      } else if (body !== this.last.body) {
-        await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: body || ' ' }))
-        this.last.body = body
+      } else if (text !== this.last.body) {
+        await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: text || ' ' }))
+        this.last.body = text
       }
     }).catch(e => console.error('Ghost: draw failed', e))
     return this.queue
