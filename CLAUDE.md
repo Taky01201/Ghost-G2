@@ -77,6 +77,11 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.4.2 (2026-11-24): Taki: phone page "freezes when I click something and doesn't let me scroll down". Not reproduced
+(no Even app here). Likely the host WebView doesn't scroll the document. Fix: html/body overflow hidden, the page
+scrolls inside its own `#scroll` box (position fixed, overflow-y auto); inputs 16 px (no iPhone focus zoom); chat log
+no longer a nested scroll box (new message → scrollIntoView). Wheel/touch scrolling verified in Chromium only.
+
 0.4.1 (2026-11-24): photos, asked by Taki ("a place where I can take pictures from my phone"): Photo button in the
 phone page's ChatGPT box (file input `accept="image/*"`, the same picker that works for documents; iPhone offers
 Take Photo / Photo Library). `photoToJpeg` shrinks to max 1280 px JPEG 0.8; saved in the turn (`Turn.image`), sent as

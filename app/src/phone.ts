@@ -59,6 +59,7 @@ export function mountPhonePage(app: App): void {
 
   // The conversation shown in the chat box. null = a new chat (made when you send).
   let current: Convo | null = null
+  let lastSeen = ''
   const renderChat = () => {
     if (current && !app.convos.includes(current)) current = null
     const pick = $('convoPick') as HTMLSelectElement
@@ -93,7 +94,12 @@ export function mountPhonePage(app: App): void {
     if (current?.error) bubble('err', current.error)
     if (!app.ai.key) bubble('err', 'Add your OpenAI API key under ChatGPT settings below first.')
     log.hidden = !log.childElementCount
-    log.scrollTop = log.scrollHeight
+    // When a new message appears, bring its start into view (never on other redraws, so the page doesn't jump).
+    const seen = `${current?.id}|${log.childElementCount}`
+    if (seen !== lastSeen) {
+      lastSeen = seen
+      ;(log.lastElementChild as HTMLElement | null)?.scrollIntoView({ block: 'nearest' })
+    }
     ;($('send') as HTMLButtonElement).disabled = !!current?.pending
   }
 
