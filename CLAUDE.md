@@ -4,28 +4,18 @@ Owner: Taki (Budapest). Writes in English or Hungarian; answer in the language o
 Plain, practical, step-by-step. Say what is verified vs. an estimate. He trades futures (MNQ via
 NinjaTrader) and uses his own journal app TradingBuddy (`Taky01201/TradingJournal`).
 
-## Handoff (2026-11-24): start here
-Work so far was done in a cloud session. Taki now continues on his **Windows PC** with Claude Code in CMD.
+## Handoff (2026-11-24, end of the cloud session): start here
+Taki said "ship the app, we're done" at 0.8.5. The app packs cleanly (`npm run pack` → ghost.ehpk, ~600 KB,
+min_app_version 2.2.10). Publishing needs HIS Even account, so it runs on his Windows PC (CMD, in `app`):
+`npm run pack` → `npx evenhub login` → `npx evenhub create ghost.ehpk --name "Ghost" --tagline "My reader for the G2"
+--icon icon.png` → `npx evenhub testers add <his email>` → `npx evenhub promote 0.8.5 --to beta` → Even app: install
+Ghost from the beta list. Updates later: bump version (app.json, package.json, VERSION in app.ts) → pack →
+`npx evenhub upload ghost.ehpk -m "..."` → `npx evenhub promote <version> --to beta`.
 
-**Immediate task:** get Ghost onto his G2 for the first time (dev mode, no Tailscale, no brain):
-1. Node.js 22 LTS installed? (`node -v`). If not: nodejs.org.
-2. In this repo: `cd app`, `npm install`, `npm run dev` (Vite on port 5173, `host: true`).
-3. Second CMD window in `app`: `npm run qr` (Even CLI prints a QR for `http://<PC LAN IP>:5173`).
-   If the IP is wrong: `npx evenhub qr --ip <IPv4 from ipconfig> --port 5173`.
-4. iPhone on the **same Wi-Fi** as the PC. Even app → Even Hub → enable developer mode → Scan QR.
-5. Windows Firewall may block port 5173: allow Node.js on Private networks when Windows asks
-   (or the phone shows "Couldn't connect"). Wi-Fi with client isolation (some routers/guest networks)
-   also blocks it: use a normal home network or the iPhone hotspot for the PC.
-6. On the phone page (Ghost inside the Even app): add a PDF/.txt/.md → glasses: Documents → read.
-
-Then ask him: does scrolling feel right (lines per swipe 1/3/page on the phone page)? Does the touchpad
-swipe direction feel natural? Fix what he reports first. Dev mode dies when the phone locks; later make a
-private build (`npm run pack`, `evenhub login`, `evenhub create ghost.ehpk ...`) so it stays installed.
-
-He has the glasses but **no R1 ring yet** (comes after he confirms the size). First impression: not sure
-what to use them for; the reader is what he asked for. Don't push extra features; ask before big changes.
-Also discussed (not started): anti-tilt messages when heart rate spikes (R1 heart rate is NOT in the
-SDK; idea = Bluetooth chest strap read by the PC brain, or TradingBuddy loss/revenge triggers).
+Not yet confirmed on his real glasses (ask him when he's back): camera reopening (0.6.1), picture text sizes
+(PNG vs raw format), native Scroll mode, phone page scroll/keyboard fixes, real OpenAI key + photo tasks (0.8.5).
+Open idea he hasn't decided: keep the display on (SDK has no control; maybe an invisible update every ~10 s).
+He has the glasses, no R1 ring yet. Don't push extra features; ask before big changes.
 
 ## What this is
 His own app for **Even G2 glasses + R1 ring** (ordered Nov 2026; glasses first, ring ~2 weeks later),
