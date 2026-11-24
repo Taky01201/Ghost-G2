@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.4'
+export const VERSION = '0.8.5'
 
 interface Screen {
   render(): { head: string; body: Body }
@@ -131,7 +131,7 @@ export class App {
    */
   async send(convo: Convo | null, text: string, from: 'phone' | 'glasses', images: string[] = []): Promise<Convo | null> {
     const n = images.length
-    const t = text.trim() || (n > 1 ? 'What is in these photos?' : n ? 'What is in this photo?' : '')
+    const t = text.trim() || (n > 1 ? 'Do all the tasks in these photos.' : n ? 'Do all the tasks in this photo.' : '')
     if (!t) return convo
     const c = convo ?? newConvo(n ? `[${n} photo${n > 1 ? 's' : ''}] ${t}` : t)
     if (c.pending) return c

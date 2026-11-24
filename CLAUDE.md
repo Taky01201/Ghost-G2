@@ -78,6 +78,11 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.5 (2026-11-24): Taki: "if I send a pic, it immediately does all of the tasks on the pic". Photo with no text →
+"Do all the tasks in this photo / these photos." System prompt (openai.ts): with photos, do every task/question in
+order, numbered like the photo, each ending "Answer: ...", don't ask first; no task → describe briefly; his own text
+wins. Not tested against the real model.
+
 0.8.4 (2026-11-24): place memory is back (Taki: the display can turn off, so keep the place). Saved as `doc.at` = character
 position (`charAtLine` / `lineAtChar` in app.ts), so it is the same spot at any text size and in Pages or Scroll (the old
 line-based `doc.top` landed elsewhere after a size change; it is no longer used). Taki also wants Ghost ALWAYS ON:

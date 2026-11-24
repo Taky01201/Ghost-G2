@@ -18,7 +18,11 @@ export interface AiSettings { key: string; model: string }
 export const DEFAULT_AI: AiSettings = { key: (import.meta.env.VITE_OPENAI_KEY as string | undefined) || '', model: 'gpt-5-mini' }
 const API = (import.meta.env.VITE_OPENAI_URL as string | undefined) || 'https://api.openai.com/v1'
 const SYSTEM = 'You are ChatGPT, talking with Taki. He may read your answers on small smart glasses, ' +
-  'so prefer short paragraphs and simple lists; avoid tables and wide code blocks unless he asks for them.'
+  'so prefer short paragraphs and simple lists; avoid tables and wide code blocks unless he asks for them. ' +
+  'When he sends photos, look for tasks, exercises or questions in them and do ALL of them right away, ' +
+  'in the order they appear, numbered like in the photo, ending each with its answer on its own line ' +
+  '("Answer: ..."). Do not ask what he wants first. If a photo has no task in it, say briefly what it shows. ' +
+  'If he writes his own instructions with the photos, follow those instead.'
 
 async function call<T>(s: AiSettings, path: string, body?: unknown, timeoutMs = 120_000): Promise<T> {
   if (!s.key) throw new Error('No OpenAI key yet. Add it on the Ghost page on your phone.')
