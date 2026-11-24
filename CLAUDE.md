@@ -77,6 +77,11 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.4.3 (2026-11-24): Taki couldn't reach the API key box (bottom of the page) once the keyboard was up. Now: with no key
+saved, "ChatGPT settings" sits at the TOP of the phone page (moved back to the bottom after Save; never moved while
+focused); `fitKeyboard()` shrinks `#scroll` to the visualViewport and scrolls the focused box into view; 45vh empty
+space at the bottom as a fallback. Verified in Chromium only, not in the Even app.
+
 0.4.2 (2026-11-24): Taki: phone page "freezes when I click something and doesn't let me scroll down". Not reproduced
 (no Even app here). Likely the host WebView doesn't scroll the document. Fix: html/body overflow hidden, the page
 scrolls inside its own `#scroll` box (position fixed, overflow-y auto); inputs 16 px (no iPhone focus zoom); chat log

@@ -48,7 +48,7 @@ export function mountPhonePage(app: App): void {
       <button id="savePresets">Save questions</button>
     </section>
 
-    <section>
+    <section id="aiSettings">
       <h2>ChatGPT settings</h2>
       <p class="hint">Your OpenAI API key (platform.openai.com → API keys). It is saved only on this phone. You pay OpenAI per message; set a monthly limit there.</p>
       <label>API key <input id="key" type="password" placeholder="sk-..." autocomplete="off"></label>
@@ -104,6 +104,11 @@ export function mountPhonePage(app: App): void {
   }
 
   const render = () => {
+    // No key yet: the key box goes to the top, so the keyboard can't cover it.
+    // Only move it when it isn't there already: moving the box you're typing in closes the keyboard.
+    const settings = $('aiSettings'), page = $('app')
+    if (!app.ai.key) { if (page.children[1] !== settings) page.insertBefore(settings, page.children[1]) }
+    else if (page.lastElementChild !== settings) page.append(settings)
     renderChat()
     const docs = $('docList')
     docs.innerHTML = ''
@@ -218,7 +223,32 @@ export function mountPhonePage(app: App): void {
     ;($('key') as HTMLInputElement).value = ''
     $('key').setAttribute('placeholder', app.ai.key ? 'Saved (type a new one to replace it)' : 'sk-...')
     $('saved').textContent = 'Saved.'
-    renderChat()
+    render()
   }
+  fitKeyboard()
   render()
+}
+
+/**
+ * When the iPhone keyboard opens, the page shrinks to the part above it, and the box you
+ * tapped scrolls into view. (The Even app may not do this by itself.)
+ */
+function fitKeyboard(): void {
+  const box = $('scroll')
+  const vv = window.visualViewport
+  if (vv) {
+    const apply = () => {
+      const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+      box.style.top = vv.offsetTop + 'px'
+      box.style.bottom = covered + 'px'
+    }
+    vv.addEventListener('resize', apply)
+    vv.addEventListener('scroll', apply)
+  }
+  document.addEventListener('focusin', e => {
+    const el = e.target as HTMLElement
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return
+    // after the keyboard has finished sliding up
+    for (const ms of [150, 450]) setTimeout(() => el.scrollIntoView({ block: 'center' }), ms)
+  })
 }

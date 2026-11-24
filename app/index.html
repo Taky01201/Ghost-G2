@@ -25,7 +25,8 @@
       }
       #app {
         max-width: 560px; margin: 0 auto; box-sizing: border-box; display: grid; gap: 14px;
-        padding: calc(16px + env(safe-area-inset-top)) 16px calc(48px + env(safe-area-inset-bottom));
+        /* Room at the bottom, so the last text box can always be scrolled above the keyboard. */
+        padding: calc(16px + env(safe-area-inset-top)) 16px calc(45vh + env(safe-area-inset-bottom));
       }
       h1 { margin: 0; font-size: 22px; color: #6ef0a8; }
       h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #a3a3a3; }
