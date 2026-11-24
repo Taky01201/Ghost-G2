@@ -77,6 +77,9 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.3.3 (2026-11-24): faster scrolling, asked by Taki: "Scroll 5 lines" option; quick swipes in a row (<700 ms,
+same direction) scroll 2x then 3x the step. Single slow swipes stay exact.
+
 0.3.2 (2026-11-24): reading mode switch, asked by Taki: long press in a document → READING menu:
 "Turn pages" / "Scroll 1 line" / "Scroll 3 lines" (setting `readMode`, remembered for all documents), then
 every page 1..N. Scrolling moves the non-capturing body text, so it stays clean (no firmware slide).

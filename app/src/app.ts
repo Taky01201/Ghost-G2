@@ -8,7 +8,7 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.3.2'
+export const VERSION = '0.3.3'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -206,10 +206,18 @@ export class App {
     }
     // Reading mode, chosen with a long press: turn pages, or scroll 1 / 3 lines per swipe.
     // Either way the text box never receives swipes, so the glasses never slide it themselves.
-    type Mode = 'page' | 'scroll1' | 'scroll3'
+    type Mode = 'page' | 'scroll1' | 'scroll3' | 'scroll5'
     const mode = (): Mode => {
       const m = this.settings.readMode
-      return m === 'scroll1' || m === 'scroll3' ? m : 'page'
+      return m === 'scroll1' || m === 'scroll3' || m === 'scroll5' ? m : 'page'
+    }
+    // Quick swipes in a row in the same direction scroll further each time (up to 3x the step).
+    let lastSwipe = { at: 0, dir: '' as '' | 'up' | 'down', boost: 1 }
+    const boosted = (dir: 'up' | 'down') => {
+      const now = Date.now()
+      lastSwipe.boost = lastSwipe.dir === dir && now - lastSwipe.at < 700 ? Math.min(3, lastSwipe.boost + 1) : 1
+      lastSwipe = { at: now, dir, boost: lastSwipe.boost }
+      return lastSwipe.boost
     }
     let page = pageOf(get().pages, doc.top)
     let top = Math.max(0, doc.top) // first line shown when scrolling
@@ -248,12 +256,13 @@ export class App {
         { label: mark('page') + 'Turn pages', act: () => setMode('page') },
         { label: mark('scroll1') + 'Scroll 1 line', act: () => setMode('scroll1') },
         { label: mark('scroll3') + 'Scroll 3 lines', act: () => setMode('scroll3') },
+        { label: mark('scroll5') + 'Scroll 5 lines', act: () => setMode('scroll5') },
         ...pages.map((from, i) => {
           const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
           return { label: `${i + 1}   ${first}`, act: () => { this.popTo(reader); if (mode() === 'page') show(i); else scrollTo(from) } }
         }),
       ], () => `${pages.length} pages`)
-      list.sel = 3 + page
+      list.sel = 4 + page
       this.push(list)
     }
     const reader: Screen & { docId: string } = {
@@ -273,9 +282,9 @@ export class App {
           if (a === 'down' || a === 'select') { if (page < get().pages.length - 1) show(page + 1) }
           else if (a === 'up') { if (page > 0) show(page - 1) }
         } else {
-          const step = m === 'scroll1' ? 1 : 3
-          if (a === 'down' || a === 'select') scrollTo(top + step)
-          else if (a === 'up') scrollTo(top - step)
+          const step = m === 'scroll1' ? 1 : m === 'scroll3' ? 3 : 5
+          if (a === 'down' || a === 'select') scrollTo(top + step * boosted('down'))
+          else if (a === 'up') scrollTo(top - step * boosted('up'))
         }
       },
       hold: contents,
