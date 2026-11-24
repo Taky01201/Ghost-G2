@@ -31,6 +31,24 @@ export function plainText(md: string): string {
     .trim()
 }
 
+/** Shrink a photo from the phone to a small JPEG (max 1280 px) so it is quick and cheap to send. */
+export async function photoToJpeg(file: File, max = 1280): Promise<string> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode().catch(() => { throw new Error('This picture can\'t be opened. Try a JPEG or PNG.') })
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(img.naturalWidth * scale)
+    canvas.height = Math.round(img.naturalHeight * scale)
+    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.8)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 // ---------- storage ----------
 const DB = 'ghost-chats', STORE = 'chats'
 

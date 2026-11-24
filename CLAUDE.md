@@ -77,6 +77,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.4.1 (2026-11-24): photos, asked by Taki ("a place where I can take pictures from my phone"): Photo button in the
+phone page's ChatGPT box (file input `accept="image/*"`, the same picker that works for documents; iPhone offers
+Take Photo / Photo Library). `photoToJpeg` shrinks to max 1280 px JPEG 0.8; saved in the turn (`Turn.image`), sent as
+`image_url`; only photos in the last 6 messages are resent. Glasses show "YOU  (with a photo)". Bridge
+`captureImageFromCamera` exists but was not needed (no new permission). Tested in Chromium with a fake OpenAI.
+
 0.4.0 (2026-11-24): ChatGPT chats, asked by Taki: "if I talk with ChatGPT on the phone I can see the conversation
 any time on my glasses". The ChatGPT app's own history can't be read (no official API; the private web API + session
 cookie was offered and he declined it, also import/paste). So he chats with ChatGPT ON THE GHOST PHONE PAGE

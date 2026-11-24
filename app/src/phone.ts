@@ -2,7 +2,7 @@
 // Chat with ChatGPT here (every conversation shows on the glasses too), add documents and
 // shopping items, and the settings.
 import type { App } from './app'
-import type { Convo } from './chats'
+import { photoToJpeg, type Convo } from './chats'
 import { readFile } from './docs'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -17,8 +17,13 @@ export function mountPhonePage(app: App): void {
       <p class="hint">Chat here; the conversation is on your glasses under ChatGPT, any time.</p>
       <div class="row"><select id="convoPick"></select><button id="convoDel" class="small">Delete</button></div>
       <div id="log"></div>
+      <div id="photoBox" class="photo" hidden><img id="photoImg" alt="Photo to send"><button id="photoDel" class="small">Remove</button></div>
       <textarea id="msg" rows="3" placeholder="Message ChatGPT"></textarea>
-      <button id="send">Send</button>
+      <div class="row">
+        <label class="pick alt">Photo<input id="photoFile" type="file" accept="image/*"></label>
+        <button id="send" class="grow">Send</button>
+      </div>
+      <p id="photoMsg" class="hint" hidden></p>
     </section>
 
     <section>
@@ -71,13 +76,19 @@ export function mountPhonePage(app: App): void {
 
     const log = $('log')
     log.innerHTML = ''
-    const bubble = (cls: string, text: string) => {
+    const bubble = (cls: string, text: string, image?: string) => {
       const d = document.createElement('div')
       d.className = 'msg ' + cls
-      d.textContent = text
+      if (image) {
+        const img = document.createElement('img')
+        img.src = image
+        img.alt = 'Photo'
+        d.append(img)
+      }
+      d.append(document.createTextNode(text))
       log.append(d)
     }
-    for (const t of current?.turns ?? []) bubble(t.role === 'user' ? 'you' : 'gpt', t.content)
+    for (const t of current?.turns ?? []) bubble(t.role === 'user' ? 'you' : 'gpt', t.content, t.image)
     if (current?.pending) bubble('gpt wait', 'ChatGPT is thinking...')
     if (current?.error) bubble('err', current.error)
     if (!app.ai.key) bubble('err', 'Add your OpenAI API key under ChatGPT settings below first.')
@@ -146,12 +157,35 @@ export function mountPhonePage(app: App): void {
   $('convoDel').onclick = () => {
     if (current && confirm(`Delete "${current.title}"?`)) { const id = current.id; current = null; void app.removeConvo(id) }
   }
+  // A photo waiting to be sent with the next message (taken now or picked from Photos).
+  let photo: string | undefined
+  const showPhoto = () => {
+    $('photoBox').hidden = !photo
+    if (photo) ($('photoImg') as HTMLImageElement).src = photo
+    ;($('msg') as HTMLTextAreaElement).placeholder = photo ? 'Ask about the photo (or just Send)' : 'Message ChatGPT'
+  }
+  $('photoFile').onchange = async e => {
+    const input = e.target as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    const msg = $('photoMsg')
+    msg.hidden = false
+    msg.textContent = 'Preparing the photo...'
+    try { photo = await photoToJpeg(file); msg.hidden = true } catch (err) { msg.textContent = (err as Error).message }
+    showPhoto()
+  }
+  $('photoDel').onclick = () => { photo = undefined; showPhoto() }
+
   $('send').onclick = async () => {
     const box = $('msg') as HTMLTextAreaElement
     const text = box.value.trim()
-    if (!text || current?.pending) return
+    if ((!text && !photo) || current?.pending) return
     box.value = ''
-    const sending = app.send(current, text, 'phone')
+    const image = photo
+    photo = undefined
+    showPhoto()
+    const sending = app.send(current, text, 'phone', image)
     // A new chat exists as soon as it is sent; keep showing it while ChatGPT answers.
     if (!current) current = app.convos[0] ?? null
     renderChat()

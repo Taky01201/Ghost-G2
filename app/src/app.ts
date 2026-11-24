@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.4.0'
+export const VERSION = '0.4.1'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -128,12 +128,12 @@ export class App {
    * Send a message to ChatGPT, in a conversation (or a new one when convo is null).
    * The conversation is saved on the phone and shown on the glasses as it grows.
    */
-  async send(convo: Convo | null, text: string, from: 'phone' | 'glasses'): Promise<Convo | null> {
-    const t = text.trim()
+  async send(convo: Convo | null, text: string, from: 'phone' | 'glasses', image?: string): Promise<Convo | null> {
+    const t = text.trim() || (image ? 'What is in this photo?' : '')
     if (!t) return convo
-    const c = convo ?? newConvo(t)
+    const c = convo ?? newConvo(image ? '[photo] ' + t : t)
     if (c.pending) return c
-    c.turns.push({ role: 'user', content: t })
+    c.turns.push(image ? { role: 'user', content: t, image } : { role: 'user', content: t })
     await this.answer(c, from)
     return c
   }
@@ -271,7 +271,7 @@ export class App {
       c.turns.forEach((t, i) => {
         // The newest page starts at ChatGPT's newest answer, or at your question while it thinks.
         if (i === c.turns.length - 1) newest = lines.length + (lines.length ? 1 : 0)
-        block(t.role === 'user' ? 'YOU' : 'CHATGPT', t.role === 'user' ? t.content : plainText(t.content))
+        block(t.role === 'user' ? (t.image ? 'YOU  (with a photo)' : 'YOU') : 'CHATGPT', t.role === 'user' ? t.content : plainText(t.content))
       })
       if (c.pending) block('CHATGPT', 'Thinking...')
       if (c.error) block('NO ANSWER', `${c.error}\n\ntap: try again`)

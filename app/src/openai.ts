@@ -1,7 +1,12 @@
 // Talks to ChatGPT (OpenAI's API) straight from the phone. The API key is typed on the Ghost
 // phone page and saved only on this phone. A question is sent only when you press Send.
 
-export interface Turn { role: 'user' | 'assistant'; content: string }
+export interface Turn {
+  role: 'user' | 'assistant'
+  content: string
+  /** A photo sent with this message (small JPEG as a data: URL). */
+  image?: string
+}
 export interface AiSettings { key: string; model: string }
 
 export const DEFAULT_AI: AiSettings = { key: (import.meta.env.VITE_OPENAI_KEY as string | undefined) || '', model: 'gpt-5-mini' }
@@ -41,7 +46,14 @@ async function call<T>(s: AiSettings, path: string, body?: unknown, timeoutMs = 
 
 /** Send the conversation (the last 40 messages) and get ChatGPT's next answer. */
 export async function chat(s: AiSettings, turns: Turn[]): Promise<string> {
-  const messages = [{ role: 'system', content: SYSTEM }, ...turns.slice(-40)]
+  const recent = turns.slice(-40)
+  // Photos cost tokens every time they are sent, so only those in the last 6 messages go along;
+  // older ones become "[photo]".
+  const messages = [{ role: 'system', content: SYSTEM }, ...recent.map((t, i) => {
+    if (!t.image) return { role: t.role, content: t.content }
+    if (i < recent.length - 6) return { role: t.role, content: '[photo] ' + t.content }
+    return { role: t.role, content: [{ type: 'text', text: t.content }, { type: 'image_url', image_url: { url: t.image } }] }
+  })]
   const r = await call<{ choices?: Array<{ message?: { content?: string } }> }>(s, '/chat/completions', { model: s.model, messages })
   const text = r.choices?.[0]?.message?.content?.trim()
   if (!text) throw new Error('ChatGPT sent an empty answer. Try again.')

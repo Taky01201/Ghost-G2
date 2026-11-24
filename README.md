@@ -15,7 +15,7 @@ G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view: screens +
   and the phone page inside the Even app.
 - `brain/`: an optional Node server for your PC (not used by the app right now; kept for later).
 
-## What works now (0.4.0)
+## What works now (0.4.1)
 
 - **Documents**: add .pdf, .txt and .md files on the phone page; read them on the glasses **page by
   page**: swipe down or tap = next page, swipe up = previous page, long press = contents (go to any
@@ -25,7 +25,7 @@ G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view: screens +
 - **ChatGPT**: chat with ChatGPT on the Ghost phone page; every conversation is on the glasses under
   ChatGPT, page by page with YOU / CHATGPT labels, opening at the newest message and following new ones.
   You can also ask from the glasses (ready-made questions or the touchpad/ring keyboard) and tap for a
-  follow-up. Needs your own OpenAI API key (phone page → ChatGPT settings). Chats are saved on the phone.
+  follow-up. **Photo** button: take a picture (or pick one) and ask about it. Needs your own OpenAI API key (phone page → ChatGPT settings). Chats are saved on the phone.
 - **Shopping list** (tick items on the glasses, add them on the phone), **Status** (ChatGPT key/model
   check, last input device).
 - Phone page inside the Even app: ChatGPT chat, documents, shopping list, ready-made questions, settings.
