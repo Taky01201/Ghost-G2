@@ -18,19 +18,6 @@ export function mountPhonePage(app: App): void {
       <ul id="docList"></ul>
     </section>
 
-    <section>
-      <h2>Scrolling</h2>
-      <label>How the text moves
-        <select id="scrollMode">
-          <option value="lines">Step by step: each swipe moves the text (recommended)</option>
-          <option value="smooth">Smooth: the glasses scroll, the next part loads at the end (test)</option>
-        </select>
-      </label>
-      <label id="stepWrap">Each swipe moves
-        <select id="step"><option value="1">1 line</option><option value="3">3 lines</option><option value="8">a whole screen</option></select>
-      </label>
-      <p class="hint">Changes apply the next time you open a document.</p>
-    </section>
 
     <section>
       <h2>Ask from the phone</h2>
@@ -94,21 +81,6 @@ export function mountPhonePage(app: App): void {
     ;($('url') as HTMLInputElement).value = app.brain.settings.url
   }
   app.onChange = render
-
-  const modeSel = $('scrollMode') as HTMLSelectElement
-  const stepSel = $('step') as HTMLSelectElement
-  const showStep = () => { $('stepWrap').hidden = modeSel.value !== 'lines' }
-  modeSel.value = app.settings.scroll
-  stepSel.value = String(app.settings.step)
-  showStep()
-  const saveScroll = () => {
-    app.settings.scroll = modeSel.value === 'lines' ? 'lines' : 'smooth'
-    app.settings.step = Number(stepSel.value) || 1
-    showStep()
-    void app.saveSettings()
-  }
-  modeSel.onchange = saveScroll
-  stepSel.onchange = saveScroll
 
   $('docFile').onchange = async e => {
     const input = e.target as HTMLInputElement

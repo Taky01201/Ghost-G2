@@ -75,6 +75,13 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.3.0 (2026-11-24): reader and AI answers are PAGES, not scrolling. Taki found scrolling broken on the real
+glasses ("half phone scroll, half PS5 menu"): a captured text box that holds more than fits is scrolled by the
+firmware itself (1 line per swipe, scroll bar, events only at the ends), which mixed with our own moves.
+Rule now: never put more text in a text box than fits (8 lines, wrapped narrower). Reader: swipe down/tap =
+next page, swipe up = previous, long press = contents with "Go to page..." (ranges, then pages with first words),
+double tap = back. Version shows on the home header ("GHOST 0.3.0") so he can see whether an update arrived.
+
 0.2.0 (2026-11-24): Documents reader: .pdf (pdfjs-dist 4.10.38, approved by Taki, lazy-loaded), .txt, .md
 picked on the phone page → IndexedDB → read on glasses with contents (headings, PDF pages, %), place
 remembered. Needs no PC. PDF parsing tested in WebKit (simulator); reader UI tested in the simulator.

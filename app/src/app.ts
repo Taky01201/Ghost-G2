@@ -8,10 +8,10 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.2.0'
+export const VERSION = '0.3.0'
 
 interface Screen {
-  render(): { head: string; body: string; resetScroll?: boolean }
+  render(): { head: string; body: string }
   on(action: Action): void
   /** Optional: own long-press behaviour (otherwise the quick bar opens). */
   hold?(): void
@@ -19,7 +19,7 @@ interface Screen {
 
 export interface ShopItem { text: string; done: boolean }
 export interface Chat { q: string; a: string; at: number }
-export interface Settings { step: number; scroll: 'smooth' | 'lines' }
+export interface Settings { [key: string]: unknown }
 
 const clock = () => {
   const d = new Date()
@@ -31,7 +31,7 @@ export class App {
   brain: Brain
   shop: ShopItem[] = []
   chats: Chat[] = []
-  settings: Settings = { step: 1, scroll: 'lines' }
+  settings: Settings = {}
   presets: string[] = [
     'Give me one useful idea for today.',
     'What should I check before my trading session?',
@@ -66,14 +66,20 @@ export class App {
   draw(): void {
     const s = this.stack[this.stack.length - 1]
     if (!s) return // not started yet
-    const { head, body, resetScroll } = s.render()
-    void this.ui.draw(head, body, resetScroll)
+    const { head, body } = s.render()
+    void this.ui.draw(head, body)
   }
   push(s: Screen): void { this.stack.push(s); this.draw() }
   pop(): void {
     if (this.stack.length > 1) { this.stack.pop(); this.draw() } else void this.ui.exit()
   }
   home(): void { this.stack = [this.stack[0]]; this.draw() }
+  /** Close menus opened on top of a screen and show that screen again. */
+  popTo(s: Screen): void {
+    const i = this.stack.lastIndexOf(s)
+    if (i >= 0) this.stack.length = i + 1
+    this.draw()
+  }
   replaceTop(s: Screen): void { this.stack[this.stack.length - 1] = s; this.draw() }
 
   handle(action: Action, source: Source): void {
@@ -147,7 +153,7 @@ export class App {
   }
 
   homeScreen(): Screen {
-    return this.menu('GHOST', () => [
+    return this.menu('GHOST ' + VERSION, () => [
       { label: 'Documents', act: () => this.push(this.docsScreen()) },
       { label: 'Ask AI', act: () => this.push(this.askScreen()) },
       { label: 'Shopping list', act: () => this.push(this.shopScreen()) },
@@ -178,13 +184,6 @@ export class App {
       : [{ label: '(nothing yet)', act: () => {} }])
   }
 
-  /** The scrolling style chosen on the phone page. */
-  scroller(lines: () => string[], start = 0): TextScroll {
-    return this.settings.scroll === 'lines'
-      ? new LineStepper(lines, start, () => this.settings.step)
-      : new Scroller(lines, start)
-  }
-
   docsScreen(): Screen {
     return this.menu('DOCUMENTS', () => this.docs.length
       ? this.docs.map(d => ({ label: d.name, act: () => this.push(this.readerScreen(d)) }))
@@ -192,43 +191,78 @@ export class App {
       () => `${this.docs.length}  ${clock()}`)
   }
 
-  /** Read a document: swipe to scroll, tap for contents, double tap to go back. Remembers the place. */
+  /**
+   * Read a document page by page, like a book. Each page is exactly what fits on the lens,
+   * so the glasses never scroll the text themselves.
+   *   swipe down or tap = next page   swipe up = previous page
+   *   long press = contents           double tap = back to the documents
+   */
   readerScreen(doc: Doc): Screen & { docId: string } {
-    let cache: ReturnType<typeof layout> | null = null
+    let cache: { lines: string[]; heads: Array<{ h: number; t: string; line: number }>; pages: number[] } | null = null
     let saveTimer: ReturnType<typeof setTimeout> | undefined
-    const get = () => (cache ??= layout(doc, wrapBody))
-    const scroll = this.scroller(() => get().lines, doc.top)
-    const savePlace = () => {
-      doc.top = scroll.start
+    const get = () => {
+      if (!cache) { const l = layout(doc, wrapBody); cache = { ...l, pages: paginate(l.lines, BODY_LINES, l.heads.map(h => h.line)) } }
+      return cache
+    }
+    let page = pageOf(get().pages, doc.top)
+    const show = (n: number) => {
+      const { pages } = get()
+      page = Math.min(Math.max(0, n), pages.length - 1)
+      doc.top = pages[page]
       clearTimeout(saveTimer)
       saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
+      this.draw()
     }
-    const goTo = (line: number) => { scroll.jump(line); savePlace(); this.draw() }
+    /**
+     * Jump to any page in a few steps: a list of ranges (1-10, 11-20... or 1-100, 101-200... for long
+     * documents), then the pages of the chosen range, each with its first words.
+     */
+    const pickPage = (lo: number, hi: number) => {
+      const { lines, pages } = get()
+      const count = hi - lo + 1
+      if (count <= 12) {
+        this.push(this.menu(`PAGES ${lo}-${hi}`, () => Array.from({ length: count }, (_, k) => {
+          const n = lo + k
+          const first = lines.slice(pages[n - 1], pages[n - 1] + BODY_LINES).find(l => l.trim()) || ''
+          return { label: `${n}   ${first}`, act: () => { this.popTo(reader); show(n - 1) } }
+        })))
+        return
+      }
+      let size = 10
+      while (Math.ceil(count / size) > 12) size *= 10
+      const ranges: Array<[number, number]> = []
+      for (let a = lo; a <= hi; a += size) ranges.push([a, Math.min(hi, a + size - 1)])
+      this.push(this.menu(lo === 1 && hi === pages.length ? 'GO TO PAGE' : `PAGES ${lo}-${hi}`,
+        () => ranges.map(([a, b]) => ({ label: a === b ? `Page ${a}` : `Pages ${a}-${b}`, act: () => pickPage(a, b) }))))
+    }
+    const contents = () => {
+      const { lines, heads, pages } = get()
+      const jump = (line: number) => { this.pop(); show(pageOf(pages, line)) }
+      this.push(this.menu('CONTENTS', () => [
+        { label: 'Go to page...', act: () => pickPage(1, pages.length) },
+        { label: 'First page', act: () => jump(0) },
+        ...heads.map(h => ({ label: '  '.repeat(h.h - 1) + h.t, act: () => jump(h.line) })),
+        ...[25, 50, 75].map(p => ({ label: `Go to ${p}%`, act: () => jump(Math.round(lines.length * p / 100)) })),
+        { label: 'Last page', act: () => jump(lines.length - 1) },
+        { label: 'Keep reading', act: () => this.pop() },
+      ]))
+    }
     const reader: Screen & { docId: string } = {
       docId: doc.id,
       render: () => {
-        const { lines } = get()
-        const body = scroll.text()
-        const pct = lines.length > SCREEN_LINES ? Math.round((scroll.start / lines.length) * 100) + '%' : ''
-        return { head: headLine(fit(doc.name, INNER_W - 130), `${pct}  ${clock()}`), body, resetScroll: scroll.resetScroll }
-      },
-      on: a => {
-        // The glasses scroll the text themselves; we only hear a swipe at the top or bottom end.
-        if (a === 'down') { if (scroll.down()) { savePlace(); this.draw() } }
-        else if (a === 'up') { if (scroll.up()) { savePlace(); this.draw() } }
-        else if (a === 'back') this.pop()
-        else if (a === 'select') {
-          const { lines, heads } = get()
-          const jump = (line: number) => { this.pop(); goTo(line) }
-          this.push(this.menu('CONTENTS', () => [
-            { label: 'Back to the top', act: () => jump(0) },
-            ...heads.map(h => ({ label: '  '.repeat(h.h - 1) + h.t, act: () => jump(h.line) })),
-            ...[25, 50, 75].map(p => ({ label: `Go to ${p}%`, act: () => jump(Math.round(lines.length * p / 100)) })),
-            { label: 'Go to the end', act: () => jump(lines.length) },
-            { label: 'Keep reading', act: () => this.pop() },
-          ]))
+        const { lines, pages } = get()
+        page = Math.min(Math.max(0, page), pages.length - 1)
+        return {
+          head: headLine(fit(doc.name, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`),
+          body: pageText(lines, pages, page),
         }
       },
+      on: a => {
+        if (a === 'down' || a === 'select') { if (page < get().pages.length - 1) show(page + 1) }
+        else if (a === 'up') { if (page > 0) show(page - 1) }
+        else if (a === 'back') this.pop()
+      },
+      hold: contents,
     }
     return reader
   }
@@ -284,8 +318,9 @@ export class App {
     let state: 'loading' | 'error' | 'done' = ready !== undefined ? 'done' : 'loading'
     let error = ''
     let lines: string[] = []
-    const scroll = this.scroller(() => lines)
-    const relayout = () => { scroll.jump(0); lines = wrapBody(state === 'done' ? answer : state === 'error' ? `${error}\n\ntap: try again   double tap: back` : 'Thinking...') }
+    let pages: number[] = [0]
+    let page = 0
+    const relayout = () => { page = 0; lines = wrapBody(state === 'done' ? answer : state === 'error' ? `${error}\n\ntap: try again   double tap: back` : 'Thinking...'); pages = paginate(lines) }
     const run = async () => {
       state = 'loading'; relayout(); this.draw()
       try {
@@ -300,13 +335,12 @@ export class App {
     if (state === 'loading') void run()
     return {
       render: () => {
-        const body = scroll.text()
-        const pos = lines.length > SCREEN_LINES ? Math.round((scroll.start / lines.length) * 100) + '%' : ''
-        return { head: headLine(fit('AI · ' + question, INNER_W - 120), pos), body, resetScroll: scroll.resetScroll }
+        const pos = pages.length > 1 ? `${page + 1}/${pages.length}` : ''
+        return { head: headLine(fit('AI · ' + question, INNER_W - 120), pos), body: pageText(lines, pages, page) }
       },
       on: a => {
-        if (a === 'down') { if (scroll.down()) this.draw() }
-        else if (a === 'up') { if (scroll.up()) this.draw() }
+        if (a === 'down') { if (page < pages.length - 1) { page++; this.draw() } }
+        else if (a === 'up') { if (page > 0) { page--; this.draw() } }
         else if (a === 'back') this.pop()
         else if (a === 'select') {
           if (state === 'error') void run()
@@ -374,84 +408,39 @@ export class App {
   }
 }
 
-// ---------- long text: let the glasses scroll it ----------
-// When a text box holds more than fits on screen, the G2 firmware scrolls it smoothly by itself,
-// one line per swipe, and only tells the app when a swipe hits the top or bottom end.
-// So we give it a window of several screens and move that window only at the ends.
-const SCREEN_LINES = 8          // a screen shows 9 lines; moving back by 8 keeps one line of overlap
-const MAX_BYTES = 950           // a text box takes at most ~1000 bytes (UTF-8)
-const utf8 = new TextEncoder()
+// ---------- pages ----------
+// The lens shows BODY_LINES lines. Long text is cut into pages of exactly that many lines,
+// so a text box never holds more than fits (otherwise the glasses start scrolling it themselves).
 
-export interface TextScroll {
-  start: number
-  /** true when the glasses scroll the text box themselves (reset their position on new text) */
-  readonly resetScroll: boolean
-  text(): string
-  down(): boolean
-  up(): boolean
-  jump(line: number): void
-}
-
-export class Scroller implements TextScroll {
-  readonly resetScroll = true
-  end = 0
-  constructor(private lines: () => string[], public start = 0) {}
-
-  /** The window shown now: as many whole lines from `start` as fit in one text box. */
-  text(): string {
-    const all = this.lines()
-    this.start = Math.min(Math.max(0, this.start), Math.max(0, all.length - 1))
-    let bytes = 0
-    let end = this.start
-    while (end < all.length) {
-      const b = utf8.encode(all[end]).length + 1
-      if (bytes + b > MAX_BYTES && end > this.start) break
-      bytes += b
-      end++
+/** Start line of every page. A page never starts with an empty line, and never ends with a heading. */
+export function paginate(lines: string[], per = BODY_LINES, headings: number[] = []): number[] {
+  const isHead = new Set(headings)
+  const starts: number[] = []
+  let i = 0
+  while (i < lines.length) {
+    while (i < lines.length && !lines[i].trim()) i++
+    if (i >= lines.length) break
+    starts.push(i)
+    let end = Math.min(i + per, lines.length)
+    // A heading in the last two lines of a page moves to the next page, with its text.
+    for (let h = end - 1; h >= Math.max(i + 1, end - 2); h--) {
+      if (isHead.has(h) && end < lines.length) { end = h; break }
     }
-    this.end = end
-    return all.slice(this.start, end).join('\n')
+    i = end
   }
-
-  /** Swiped past the bottom of the window: continue with the next window (one line overlap). */
-  down(): boolean {
-    if (this.end >= this.lines().length) return false
-    this.start = Math.max(this.start + 1, this.end - 1)
-    return true
-  }
-
-  /** Swiped past the top of the window: show the screen just above it. */
-  up(): boolean {
-    if (this.start <= 0) return false
-    this.start = Math.max(0, this.start - SCREEN_LINES)
-    return true
-  }
-
-  jump(line: number): void { this.start = Math.max(0, line) }
+  return starts.length ? starts : [0]
 }
 
-/** Ghost moves the text itself: never more than fits, so the glasses never scroll it. */
-export class LineStepper implements TextScroll {
-  readonly resetScroll = false
-  constructor(private lines: () => string[], public start: number, private step: () => number) {}
-  private max(): number { return Math.max(0, this.lines().length - BODY_LINES) }
-  text(): string {
-    this.start = Math.min(Math.max(0, this.start), this.max())
-    return this.lines().slice(this.start, this.start + BODY_LINES).join('\n')
-  }
-  down(): boolean {
-    const next = Math.min(this.max(), this.start + this.step())
-    if (next === this.start) return false
-    this.start = next
-    return true
-  }
-  up(): boolean {
-    const next = Math.max(0, this.start - this.step())
-    if (next === this.start) return false
-    this.start = next
-    return true
-  }
-  jump(line: number): void { this.start = Math.max(0, line) }
+export function pageOf(pages: number[], line: number): number {
+  let p = 0
+  for (let i = 0; i < pages.length; i++) if (pages[i] <= line) p = i
+  return p
+}
+
+export function pageText(lines: string[], pages: number[], page: number): string {
+  const from = pages[page] ?? 0
+  const to = Math.min(pages[page + 1] ?? lines.length, from + BODY_LINES)
+  return lines.slice(from, to).join('\n').replace(/\n+$/, '')
 }
 
 // ---------- sample document (first start only) ----------
@@ -462,12 +451,12 @@ This is a sample document, so you can try the reader right away. Add your own fi
 
 ## Moving around
 
-- Swipe forward/down on the glasses touchpad to scroll; the glasses scroll smoothly by themselves.
-- Keep swiping at the end of a part and the next part loads.
-- Tap to open the contents: jump to a heading, to 25, 50 or 75 percent, or to the end.
-- Double tap to go back to your documents.
+- Swipe down (forward) or tap: next page.
+- Swipe up (back): previous page.
+- Long press: contents. Jump to a heading, to 25, 50 or 75 percent, or to the first or last page.
+- Double tap: back to your documents.
 
-Ghost remembers where you stopped in every document.
+The top line shows the page number. Ghost remembers your page in every document.
 
 ## Files you can add
 
