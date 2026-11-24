@@ -77,6 +77,11 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.6.1 (2026-11-24): Taki: the camera "doesn't bring me back" after a photo (he had to go back to Photo → camera each
+time). Guess: the Even camera was still closing when we asked again, so the second call returned null at once and the
+loop took it as Cancel. Now: 600 ms pause after each shot; a null within 1.5 s of opening = retry after 800 ms (up to
+3 times); a slower null = real Cancel. Status line shows "N attached". Tested with a stand-in camera only.
+
 0.6.0 (2026-11-24): Taki: "in the documents and ChatGPT let me choose page or scroll, and scroll like on a phone, no rows
 skip, flows, I can stop it mid-sentence". One shared `textView` (app.ts) for documents and chats; long press → Pages /
 Scroll (setting `readMode` 'page' | 'flow', shared; old scroll1/3/5 values read as flow). The SDK cannot move text by
@@ -84,7 +89,6 @@ pixels (`contentOffset` is a character offset), so Scroll = `Flow` class: a swip
 out; quick swipes add up (x2); swipe the other way or tap = stop; tap while stopped = auto-flow 1 line / 1.4 s (▶ in
 the header); each step waits for the previous draw (never runs ahead of the glasses). Chat: tap at the end = follow-up.
 Verified in the simulator (glide 6 lines, stop, auto). NOT on the real glasses yet: update speed over Bluetooth unknown.
-Taki also said "it's not working" after 0.5.0 without saying what (camera?): asked.
 
 0.5.0 (2026-11-24): several photos per message, asked by Taki ("add photo, take 3 pics, and it'll be attached").
 Camera button = Even's `bridge.captureImageFromCamera()` in a loop: after each shot it opens again by itself, Cancel

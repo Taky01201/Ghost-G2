@@ -10,6 +10,7 @@ import { readFile } from './docs'
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
 const MAX_PHOTOS = 10
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export function mountPhonePage(app: App, bridge: EvenAppBridge): void {
   const root = $('app')
@@ -216,15 +217,29 @@ export function mountPhonePage(app: App, bridge: EvenAppBridge): void {
   $('camera').onclick = async () => {
     if (shooting) return
     shooting = true
+    let quickNulls = 0
     try {
       while (photos.length < MAX_PHOTOS) {
-        say(photos.length ? `${photos.length} attached. Take the next one, or Cancel when you're done.` : '')
+        say(photos.length ? `${photos.length} attached. Opening the camera for the next one (Cancel when you're done)...` : '')
+        const opened = Date.now()
         const shot = await bridge.captureImageFromCamera()
-        if (!shot?.base64) break // Cancel
+        if (!shot?.base64) {
+          // A real Cancel takes a person at least a second. An instant "nothing" means the camera
+          // was still closing from the last photo: wait and open it again.
+          if (Date.now() - opened < 1500 && quickNulls < 3) {
+            quickNulls++
+            await sleep(800)
+            continue
+          }
+          break
+        }
+        quickNulls = 0
         const src = shot.base64.startsWith('data:') ? shot.base64 : `data:${shot.mimeType || 'image/jpeg'};base64,${shot.base64}`
         await addPhoto(src)
+        await sleep(600) // let the camera finish closing before opening it again
       }
-      say(photos.length >= MAX_PHOTOS ? `${MAX_PHOTOS} photos is the most for one message.` : '')
+      say(photos.length >= MAX_PHOTOS ? `${MAX_PHOTOS} photos is the most for one message.`
+        : photos.length ? `${photos.length} attached.` : '')
     } catch (err) {
       console.error('Ghost: camera', err)
       say('The camera didn\'t open here. Use Photos instead (it can also take a photo).')
