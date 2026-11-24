@@ -2,17 +2,17 @@
 // Controls (same for the arm touchpad and the R1 ring):
 //   swipe up/down = move / scroll   tap = select   double tap = back   long press = quick bar
 import type { Action, Source } from './input'
-import { BODY_LINES, INNER_W, Ui, headLine, listBody, wrapBody } from './ui'
+import { BODY_LINES, INNER_W, PIC_H, PIC_W, Ui, headLine, listBody, wrapBody } from './ui'
 import { DEFAULT_AI, chat, checkAi, turnImages, type AiSettings } from './openai'
 import { chatStore, newConvo, plainText, type Convo } from './chats'
 import { Store } from './store'
-import { fit, tail } from './glyph'
+import { fit, tail, wrapWith } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.6.1'
+export const VERSION = '0.7.0'
 
 interface Screen {
-  render(): { head: string; body: string }
+  render(): { head: string; body: string | HTMLCanvasElement }
   on(action: Action): void
   /** Optional: own long-press behaviour (otherwise the quick bar opens). */
   hold?(): void
@@ -250,95 +250,126 @@ export class App {
   }
 
   /**
-   * One conversation, YOU / CHATGPT above each message, as pages or flowing (long press switches).
+   * One conversation, YOU / CHATGPT above each message (see textView for reading).
    * It opens at the newest message and follows new ones while it is open.
    * At the end, tap = ask a follow-up (or try again after an error).
    */
   convoScreen(c: Convo): Screen {
-    let built = { key: '', lines: [] as string[], pages: [0], newest: 0 }
     let view: TextView | undefined
-    const get = () => {
-      const key = `${c.turns.length}|${c.pending ? 1 : 0}|${c.error || ''}`
-      if (key === built.key) return built
-      const lines: string[] = []
-      const heads: number[] = []
-      let newest = 0
-      const block = (label: string, text: string) => {
-        if (lines.length) lines.push('')
-        heads.push(lines.length)
-        lines.push(label)
-        lines.push(...wrapBody(text))
-      }
-      c.turns.forEach((t, i) => {
-        // Newest = ChatGPT's newest answer, or your question while it thinks.
-        if (i === c.turns.length - 1) newest = lines.length + (lines.length ? 1 : 0)
-        const n = turnImages(t).length
-        const you = n ? `YOU  (${n} photo${n > 1 ? 's' : ''})` : 'YOU'
-        block(t.role === 'user' ? you : 'CHATGPT', t.role === 'user' ? t.content : plainText(t.content))
-      })
-      if (c.pending) block('CHATGPT', 'Thinking...')
-      if (c.error) block('NO ANSWER', `${c.error}\n\ntap: try again`)
-      built = { key, lines, pages: paginate(lines, BODY_LINES, heads), newest }
-      if (view) { view.flow.stop(); view.flow.top = newest } // something new arrived: show it
-      return built
-    }
     const followUp = () => this.push(this.keyboard('Follow-up', '', q => { this.pop(); void this.send(c, q, 'glasses') }))
     view = this.textView({
       title: () => c.title,
       menuTitle: 'CHAT',
-      get,
-      top: get().newest,
+      version: () => `${c.turns.length}|${c.pending ? 1 : 0}|${c.error || ''}`,
+      build: (wrap, per) => {
+        const lines: string[] = []
+        const heads: number[] = []
+        let newest = 0
+        const block = (label: string, text: string) => {
+          if (lines.length) lines.push('')
+          heads.push(lines.length)
+          lines.push(label)
+          lines.push(...wrap(text))
+        }
+        c.turns.forEach((t, i) => {
+          // Newest = ChatGPT's newest answer, or your question while it thinks.
+          if (i === c.turns.length - 1) newest = lines.length + (lines.length ? 1 : 0)
+          const n = turnImages(t).length
+          const you = n ? `YOU  (${n} photo${n > 1 ? 's' : ''})` : 'YOU'
+          block(t.role === 'user' ? you : 'CHATGPT', t.role === 'user' ? t.content : plainText(t.content))
+        })
+        if (c.pending) block('CHATGPT', 'Thinking...')
+        if (c.error) block('NO ANSWER', `${c.error}\n\ntap: try again`)
+        return { lines, pages: paginate(lines, per, heads), newest }
+      },
+      start: b => b.newest ?? 0,
+      changed: b => b.newest, // something new arrived: show it
       atEnd: () => { if (c.error) this.retry(c); else if (!c.pending) followUp() },
       extra: close => [
         { label: 'Ask a follow-up', act: () => { close(); followUp() } },
-        { label: 'Newest message', act: () => { close(); view!.jump(get().newest) } },
+        { label: 'Newest message', act: () => { close(); view!.jump(view!.newest()) } },
       ],
     })
     return Object.assign(view, { kind: 'convo' as const, convoId: c.id })
   }
 
   /**
-   * Long text on the lens: a document or a chat. Two ways to read, switched with a long press
-   * (remembered for both): PAGES, or SCROLL, which flows line by line like a phone.
+   * Long text on the lens: a document or a chat. Chosen with a long press (remembered for both):
+   *   PAGES, or SCROLL, which flows line by line like a phone (normal text size only), and
+   *   TEXT SIZE: Normal = the glasses' own font (8 lines); Medium / Small / Tiny = the page is
+   *   drawn on the phone with a smaller font and sent as a picture (about 10 / 12 / 14 lines).
    *   Pages:  swipe down / tap = next page, swipe up = previous page
    *   Scroll: a swipe glides (more swipes = further, faster), tap stops it anywhere;
    *           tap while stopped = flow by itself (teleprompter), tap again to stop
-   *   double tap = back   long press = Pages / Scroll, extra items, every page
+   *   double tap = back   long press = reading menu, extra items, every page
    */
   textView(o: {
     title: () => string
     menuTitle: string
-    get: () => { lines: string[]; pages: number[] }
-    top: number
+    /** Wrap the text with this function into lines; cut into pages of `per` lines. */
+    build: (wrap: (t: string) => string[], per: number) => Built
+    /** Changes when the text changes (then it is built again). */
+    version?: () => string
+    /** First line to show. */
+    start: (b: Built) => number
+    /** After the text changed: the line to show now (undefined = stay). */
+    changed?: (b: Built) => number | undefined
     onMove?: (top: number) => void
     atEnd?: () => void
     extra?: (close: () => void) => Array<{ label: string; act: () => void }>
   }): TextView {
-    const mode = (): 'page' | 'flow' => (!this.settings.readMode || this.settings.readMode === 'page' ? 'page' : 'flow')
-    const maxTop = () => Math.max(0, o.get().lines.length - BODY_LINES)
+    const size = (): TextSize => (TEXT_SIZES.some(t => t.id === this.settings.textSize) ? this.settings.textSize as TextSize : 'normal')
+    const mode = (): 'page' | 'flow' =>
+      size() !== 'normal' || !this.settings.readMode || this.settings.readMode === 'page' ? 'page' : 'flow'
+    let cache: { key: string; size: TextSize; b: Built } | null = null
+    let flow: Flow
+    const get = (): Built => {
+      const sz = size()
+      const key = sz + '|' + (o.version?.() ?? '')
+      if (cache?.key === key) return cache.b
+      const spec = TEXT_SIZES.find(t => t.id === sz)!
+      const b = spec.px ? o.build(t => pictureWrap(t, spec.px!), pictureLines(spec.px)) : o.build(wrapBody, BODY_LINES)
+      const before = cache
+      cache = { key, size: sz, b }
+      if (before && flow) {
+        if (before.size !== sz) {
+          // same place in the text, measured in the new size's lines
+          flow.top = Math.round((flow.top / Math.max(1, before.b.lines.length)) * b.lines.length)
+        } else {
+          const t = o.changed?.(b)
+          if (t !== undefined) { flow.stop(); flow.top = t }
+        }
+      }
+      return b
+    }
+    const maxTop = () => Math.max(0, get().lines.length - BODY_LINES)
     const moved = () => { o.onMove?.(flow.top); return this.draw() }
-    const flow = new Flow(o.top, maxTop, moved)
-    const pageNow = () => pageOf(o.get().pages, flow.top)
+    flow = new Flow(o.start(get()), maxTop, moved)
+    const pageNow = () => pageOf(get().pages, flow.top)
     const goPage = (n: number) => {
-      const { pages } = o.get()
+      const { pages } = get()
       flow.top = pages[Math.min(Math.max(0, n), pages.length - 1)]
       void moved()
     }
-    const atEnd = () => (mode() === 'page' ? pageNow() >= o.get().pages.length - 1 : flow.top >= maxTop())
+    const atEnd = () => (mode() === 'page' ? pageNow() >= get().pages.length - 1 : flow.top >= maxTop())
     const view: TextView = {
       flow,
+      newest: () => get().newest ?? 0,
       jump: line => {
         flow.stop()
         flow.top = Math.max(0, line) // the view clamps it to the end
         void moved()
       },
       render: () => {
-        const { lines, pages } = o.get()
-        let body: string, pos: string
+        const { lines, pages } = get()
+        const spec = TEXT_SIZES.find(t => t.id === size())!
+        let body: string | HTMLCanvasElement, pos: string
         if (mode() === 'page') {
           const p = pageNow()
-          body = pageText(lines, pages, p)
           pos = `${p + 1}/${pages.length}`
+          const from = pages[p] ?? 0
+          const to = Math.min(pages[p + 1] ?? lines.length, from + (spec.px ? pictureLines(spec.px) : BODY_LINES))
+          body = spec.px ? drawPicture(lines.slice(from, to), spec.px) : pageText(lines, pages, p)
         } else {
           const max = maxTop()
           flow.top = Math.min(flow.top, max)
@@ -365,26 +396,34 @@ export class App {
       },
       hold: () => {
         flow.stop()
-        const { lines, pages } = o.get()
+        const { lines, pages } = get()
         const close = () => this.popTo(view)
         const setMode = (m: 'page' | 'flow') => {
           this.settings.readMode = m
+          if (m === 'flow') this.settings.textSize = 'normal' // scrolling needs the glasses' own text
           void this.saveSettings()
           close()
-          if (m === 'page') goPage(pageNow())
+          if (mode() === 'page') goPage(pageNow())
         }
-        const mark = (m: 'page' | 'flow') => (mode() === m ? '● ' : '○ ')
+        const setSize = (t: TextSize) => {
+          this.settings.textSize = t
+          void this.saveSettings()
+          close()
+          if (mode() === 'page') goPage(pageNow())
+        }
+        const dot = (on: boolean) => (on ? '● ' : '○ ')
         const extra = o.extra?.(close) ?? []
         const list = this.menu(o.menuTitle, () => [
-          { label: mark('page') + 'Pages', act: () => setMode('page') },
-          { label: mark('flow') + 'Scroll (flows like a phone)', act: () => setMode('flow') },
+          { label: dot(mode() === 'page') + 'Pages', act: () => setMode('page') },
+          { label: dot(mode() === 'flow') + 'Scroll (flows like a phone, normal text)', act: () => setMode('flow') },
+          ...TEXT_SIZES.map(t => ({ label: dot(size() === t.id) + `Text: ${t.label}`, act: () => setSize(t.id) })),
           ...extra,
           ...pages.map((from, i) => {
             const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
             return { label: `${i + 1}   ${first}`, act: () => { close(); view.jump(from) } }
           }),
         ], () => `${pages.length} pages`)
-        list.sel = 2 + extra.length + pageNow()
+        list.sel = 2 + TEXT_SIZES.length + extra.length + pageNow()
         this.push(list)
       },
     }
@@ -398,19 +437,17 @@ export class App {
       () => `${this.docs.length}  ${clock()}`)
   }
 
-  /** Read a document, as pages or flowing (see textView). Your place is remembered. */
+  /** Read a document (see textView: pages or scroll, text size). Your place is remembered. */
   readerScreen(doc: Doc): Screen & { docId: string } {
-    let cache: { lines: string[]; pages: number[] } | null = null
-    const get = () => {
-      if (!cache) { const l = layout(doc, wrapBody); cache = { lines: l.lines, pages: paginate(l.lines, BODY_LINES, l.heads.map(h => h.line)) } }
-      return cache
-    }
     let saveTimer: ReturnType<typeof setTimeout> | undefined
     const view = this.textView({
       title: () => doc.name,
       menuTitle: 'READING',
-      get,
-      top: Math.max(0, doc.top || 0),
+      build: (wrap, per) => {
+        const l = layout(doc, wrap)
+        return { lines: l.lines, pages: paginate(l.lines, per, l.heads.map(h => h.line)) }
+      },
+      start: () => Math.max(0, doc.top || 0),
       onMove: top => {
         doc.top = top
         clearTimeout(saveTimer)
@@ -521,7 +558,46 @@ export class App {
 // The lens can only move text by whole lines (the SDK has no pixel offset for text), so "smooth"
 // means one line at a time, quickly, slowing down at the end like a flick on a phone.
 
-export type TextView = Screen & { flow: Flow; jump(line: number): void }
+export type TextView = Screen & { flow: Flow; jump(line: number): void; newest(): number }
+export interface Built { lines: string[]; pages: number[]; newest?: number }
+
+// ---------- text sizes ----------
+// Normal = the glasses' own font. Smaller sizes are drawn on the phone and sent as a picture.
+export type TextSize = 'normal' | 'medium' | 'small' | 'tiny'
+export const TEXT_SIZES: Array<{ id: TextSize; label: string; px: number | null }> = [
+  { id: 'normal', label: 'Normal', px: null },
+  { id: 'medium', label: 'Medium', px: 20 },
+  { id: 'small', label: 'Small', px: 17 },
+  { id: 'tiny', label: 'Tiny', px: 14 },
+]
+const PIC_PAD = 4
+const pictureFont = (px: number) => `${px}px -apple-system, "Helvetica Neue", Arial, sans-serif`
+const lineHeight = (px: number) => Math.round(px * 1.25)
+export const pictureLines = (px: number) => Math.floor((PIC_H - 2 * PIC_PAD) / lineHeight(px))
+let measureCtx: CanvasRenderingContext2D | null = null
+
+/** Wrap text for a picture page, measured with the same font it is drawn with. */
+function pictureWrap(text: string, px: number): string[] {
+  measureCtx ??= document.createElement('canvas').getContext('2d')!
+  measureCtx.font = pictureFont(px)
+  const ctx = measureCtx
+  return wrapWith(t => ctx.measureText(t).width, text, PIC_W - 2 * PIC_PAD - 4)
+}
+
+/** Draw lines as a picture page: white on black (white = brightest on the lens). */
+function drawPicture(lines: string[], px: number): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = PIC_W
+  c.height = PIC_H
+  const g = c.getContext('2d')!
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, PIC_W, PIC_H)
+  g.fillStyle = '#fff'
+  g.font = pictureFont(px)
+  g.textBaseline = 'top'
+  lines.forEach((l, i) => g.fillText(l, PIC_PAD, PIC_PAD + i * lineHeight(px)))
+  return c
+}
 
 const FLICK_LINES = 6 // one swipe glides this many lines; quick swipes in a row add up
 const AUTO_MS = 1400 // tap-to-flow speed: one line every 1.4 s

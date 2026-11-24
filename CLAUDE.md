@@ -77,6 +77,16 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.7.0 (2026-11-24): text size, asked by Taki ("how much to zoom, see more text with smaller letters"). The glasses have
+ONE font size, so Medium / Small / Tiny (20 / 17 / 14 px, about 10 / 11 / 14 lines vs 8) draw the page on the phone
+(canvas, system font, white on black) and send it as 4 image tiles of 288x126 under the head line (`Ui` picture mode:
+rebuild with touch + head + 4 images; every container needs its OWN zOrderIndex or create/rebuild returns invalid).
+Format: the docs only say "grayscale bytes"; Ghost sends PNG bytes first, falls back to raw 8-bit gray and remembers
+(the simulator shows both, so the real format is unverified). Unchanged tiles are not resent. Small sizes = Pages only
+(Scroll switches back to Normal). Long press menu: Pages / Scroll / Text: Normal, Medium, Small, Tiny / extras / pages.
+Setting `textSize`, shared by documents and chats; switching keeps the place (scaled by line count).
+Verified in the simulator only. Speed of a picture page over Bluetooth on the real glasses: unknown.
+
 0.6.1 (2026-11-24): Taki: the camera "doesn't bring me back" after a photo (he had to go back to Photo → camera each
 time). Guess: the Even camera was still closing when we asked again, so the second call returned null at once and the
 loop took it as Cancel. Now: 600 ms pause after each shot; a null within 1.5 s of opening = retry after 800 ms (up to

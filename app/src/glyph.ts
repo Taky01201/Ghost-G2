@@ -4,8 +4,13 @@ import { getTextWidth, pxTruncate } from '@evenrealities/pretext'
 
 export const LINE_H = 27
 
-/** Greedy word wrap to pixel width. Long words are cut by character. Keeps empty lines. */
+/** Greedy word wrap to pixel width with the glasses' font. Long words are cut by character. Keeps empty lines. */
 export function wrapLines(text: string, maxW: number): string[] {
+  return wrapWith(getTextWidth, text, maxW)
+}
+
+/** The same wrap with any width function (e.g. a phone font for picture pages). */
+export function wrapWith(getTextWidth: (s: string) => number, text: string, maxW: number): string[] {
   const out: string[] = []
   for (const para of text.replace(/\r\n?/g, '\n').split('\n')) {
     if (!para.trim()) { out.push(''); continue }
