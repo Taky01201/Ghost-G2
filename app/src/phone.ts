@@ -1,13 +1,17 @@
 // The phone side of Ghost: the page you see inside the Even app on your iPhone.
 // Chat with ChatGPT here (every conversation shows on the glasses too), add documents and
 // shopping items, and the settings.
+import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { App } from './app'
 import { photoToJpeg, type Convo } from './chats'
+import { turnImages } from './openai'
 import { readFile } from './docs'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
-export function mountPhonePage(app: App): void {
+const MAX_PHOTOS = 10
+
+export function mountPhonePage(app: App, bridge: EvenAppBridge): void {
   const root = $('app')
   root.innerHTML = `
     <header><h1>Ghost</h1><p>Your app on the G2. Use the glasses touchpad or the R1 ring; this page is the keyboard and the settings.</p></header>
@@ -17,10 +21,11 @@ export function mountPhonePage(app: App): void {
       <p class="hint">Chat here; the conversation is on your glasses under ChatGPT, any time.</p>
       <div class="row"><select id="convoPick"></select><button id="convoDel" class="small">Delete</button></div>
       <div id="log"></div>
-      <div id="photoBox" class="photo" hidden><img id="photoImg" alt="Photo to send"><button id="photoDel" class="small">Remove</button></div>
+      <div id="photoBox" class="thumbs" hidden></div>
       <textarea id="msg" rows="3" placeholder="Message ChatGPT"></textarea>
       <div class="row">
-        <label class="pick alt">Photo<input id="photoFile" type="file" accept="image/*"></label>
+        <button id="camera" class="alt">Camera</button>
+        <label class="pick alt">Photos<input id="photoFile" type="file" accept="image/*" multiple></label>
         <button id="send" class="grow">Send</button>
       </div>
       <p id="photoMsg" class="hint" hidden></p>
@@ -77,19 +82,24 @@ export function mountPhonePage(app: App): void {
 
     const log = $('log')
     log.innerHTML = ''
-    const bubble = (cls: string, text: string, image?: string) => {
+    const bubble = (cls: string, text: string, images?: string[]) => {
       const d = document.createElement('div')
       d.className = 'msg ' + cls
-      if (image) {
-        const img = document.createElement('img')
-        img.src = image
-        img.alt = 'Photo'
-        d.append(img)
+      if (images?.length) {
+        const row = document.createElement('div')
+        row.className = 'msgPics'
+        for (const src of images) {
+          const img = document.createElement('img')
+          img.src = src
+          img.alt = 'Photo'
+          row.append(img)
+        }
+        d.append(row)
       }
       d.append(document.createTextNode(text))
       log.append(d)
     }
-    for (const t of current?.turns ?? []) bubble(t.role === 'user' ? 'you' : 'gpt', t.content, t.image)
+    for (const t of current?.turns ?? []) bubble(t.role === 'user' ? 'you' : 'gpt', t.content, turnImages(t))
     if (current?.pending) bubble('gpt wait', 'ChatGPT is thinking...')
     if (current?.error) bubble('err', current.error)
     if (!app.ai.key) bubble('err', 'Add your OpenAI API key under ChatGPT settings below first.')
@@ -168,35 +178,84 @@ export function mountPhonePage(app: App): void {
   $('convoDel').onclick = () => {
     if (current && confirm(`Delete "${current.title}"?`)) { const id = current.id; current = null; void app.removeConvo(id) }
   }
-  // A photo waiting to be sent with the next message (taken now or picked from Photos).
-  let photo: string | undefined
-  const showPhoto = () => {
-    $('photoBox').hidden = !photo
-    if (photo) ($('photoImg') as HTMLImageElement).src = photo
-    ;($('msg') as HTMLTextAreaElement).placeholder = photo ? 'Ask about the photo (or just Send)' : 'Message ChatGPT'
+  // Photos waiting to be sent with the next message (taken now or picked from Photos).
+  let photos: string[] = []
+  const msg = $('photoMsg')
+  const say = (text: string) => { msg.hidden = !text; msg.textContent = text }
+  const showPhotos = () => {
+    const box = $('photoBox')
+    box.innerHTML = ''
+    photos.forEach((src, i) => {
+      const cell = document.createElement('div')
+      const img = document.createElement('img')
+      img.src = src
+      img.alt = `Photo ${i + 1}`
+      const rm = document.createElement('button')
+      rm.textContent = '✕'
+      rm.setAttribute('aria-label', `Remove photo ${i + 1}`)
+      rm.onclick = () => { photos.splice(i, 1); showPhotos() }
+      cell.append(img, rm)
+      box.append(cell)
+    })
+    box.hidden = !photos.length
+    const n = photos.length
+    ;($('msg') as HTMLTextAreaElement).placeholder = n
+      ? `Ask about the ${n > 1 ? n + ' photos' : 'photo'} (or just Send)`
+      : 'Message ChatGPT'
   }
+  const addPhoto = async (src: File | string) => {
+    if (photos.length >= MAX_PHOTOS) return false
+    photos.push(await photoToJpeg(src))
+    showPhotos()
+    return true
+  }
+
+  // Camera: the Even app's own camera. After every shot it opens again by itself;
+  // press Cancel in the camera when you have enough. Every shot is attached.
+  let shooting = false
+  $('camera').onclick = async () => {
+    if (shooting) return
+    shooting = true
+    try {
+      while (photos.length < MAX_PHOTOS) {
+        say(photos.length ? `${photos.length} attached. Take the next one, or Cancel when you're done.` : '')
+        const shot = await bridge.captureImageFromCamera()
+        if (!shot?.base64) break // Cancel
+        const src = shot.base64.startsWith('data:') ? shot.base64 : `data:${shot.mimeType || 'image/jpeg'};base64,${shot.base64}`
+        await addPhoto(src)
+      }
+      say(photos.length >= MAX_PHOTOS ? `${MAX_PHOTOS} photos is the most for one message.` : '')
+    } catch (err) {
+      console.error('Ghost: camera', err)
+      say('The camera didn\'t open here. Use Photos instead (it can also take a photo).')
+    } finally {
+      shooting = false
+    }
+  }
+
+  // Photos: pick several from the library at once (or take one).
   $('photoFile').onchange = async e => {
     const input = e.target as HTMLInputElement
-    const file = input.files?.[0]
+    const files = Array.from(input.files || [])
     input.value = ''
-    if (!file) return
-    const msg = $('photoMsg')
-    msg.hidden = false
-    msg.textContent = 'Preparing the photo...'
-    try { photo = await photoToJpeg(file); msg.hidden = true } catch (err) { msg.textContent = (err as Error).message }
-    showPhoto()
+    if (!files.length) return
+    say('Preparing...')
+    try {
+      for (const f of files) if (!(await addPhoto(f))) break
+      say(photos.length >= MAX_PHOTOS ? `${MAX_PHOTOS} photos is the most for one message.` : '')
+    } catch (err) { say((err as Error).message) }
   }
-  $('photoDel').onclick = () => { photo = undefined; showPhoto() }
 
   $('send').onclick = async () => {
     const box = $('msg') as HTMLTextAreaElement
     const text = box.value.trim()
-    if ((!text && !photo) || current?.pending) return
+    if ((!text && !photos.length) || current?.pending) return
     box.value = ''
-    const image = photo
-    photo = undefined
-    showPhoto()
-    const sending = app.send(current, text, 'phone', image)
+    const images = photos
+    photos = []
+    showPhotos()
+    say('')
+    const sending = app.send(current, text, 'phone', images)
     // A new chat exists as soon as it is sent; keep showing it while ChatGPT answers.
     if (!current) current = app.convos[0] ?? null
     renderChat()

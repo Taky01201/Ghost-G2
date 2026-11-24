@@ -59,9 +59,14 @@
       button:disabled { opacity: .5; }
       .row .grow { flex: 1; }
       .pick.alt { background: #3a3a3a; color: #e5e5e5; }
-      .photo { display: flex; align-items: flex-end; gap: 8px; }
-      .photo img { max-width: 60%; max-height: 180px; border-radius: 10px; }
-      .msg img { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; margin-bottom: 6px; }
+      button.alt { background: #3a3a3a; color: #e5e5e5; }
+      .thumbs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+      .thumbs div { position: relative; flex: none; }
+      .thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 10px; display: block; }
+      .thumbs button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border-radius: 13px;
+        background: rgba(0,0,0,.7); color: #fff; font-size: 13px; line-height: 26px; }
+      .msgPics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+      .msgPics img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; display: block; }
     </style>
   </head>
   <body>

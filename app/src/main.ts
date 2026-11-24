@@ -17,5 +17,5 @@ const unsubscribe = bridge.onEvenHubEvent(event => {
   if (input) app.handle(input.action, input.source)
 })
 
-mountPhonePage(app)
+mountPhonePage(app, bridge)
 await app.start()

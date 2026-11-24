@@ -31,9 +31,9 @@ export function plainText(md: string): string {
     .trim()
 }
 
-/** Shrink a photo from the phone to a small JPEG (max 1280 px) so it is quick and cheap to send. */
-export async function photoToJpeg(file: File, max = 1280): Promise<string> {
-  const url = URL.createObjectURL(file)
+/** Shrink a photo (a file, or a data: URL) to a small JPEG (max 1280 px) so it is quick and cheap to send. */
+export async function photoToJpeg(file: File | string, max = 1280): Promise<string> {
+  const url = typeof file === 'string' ? file : URL.createObjectURL(file)
   try {
     const img = new Image()
     img.src = url
@@ -45,7 +45,7 @@ export async function photoToJpeg(file: File, max = 1280): Promise<string> {
     canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
     return canvas.toDataURL('image/jpeg', 0.8)
   } finally {
-    URL.revokeObjectURL(url)
+    if (typeof file !== 'string') URL.revokeObjectURL(url)
   }
 }
 

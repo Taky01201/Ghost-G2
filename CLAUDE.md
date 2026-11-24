@@ -64,7 +64,7 @@ over Tailscale) is kept for later but the app no longer uses it. AI is only call
   headers. The brain sends `Access-Control-Allow-Origin: *`.
 - Background: iOS WKWebView keeps running when the Even app is in the background (docs); Android may
   suspend. Dev mode (QR + Vite HMR) dies on lock screen; installed builds don't. Verify on hardware.
-- Permissions available: network, g2-microphone, phone-microphone, camera, album, location.
+- Ghost uses: network (api.openai.com), camera. Permissions available: network, g2-microphone, phone-microphone, camera, album, location.
 
 ## Testing here (no glasses)
 ```bash
@@ -77,6 +77,14 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.5.0 (2026-11-24): several photos per message, asked by Taki ("add photo, take 3 pics, and it'll be attached").
+Camera button = Even's `bridge.captureImageFromCamera()` in a loop: after each shot it opens again by itself, Cancel
+(null) ends it (a web page can't reopen the iPhone file picker without a new tap, the bridge call can). `camera`
+permission added to app.json. Photos button = file input `multiple` (several from the library). Max 10 per message,
+thumbnails with ✕. `Turn.images[]` (old `Turn.image` still read via `turnImages`). Glasses: "YOU  (3 photos)".
+Tested in Chromium with a stand-in camera; the real Even camera call is NOT verified yet (if it throws, the page
+says to use Photos).
+
 0.4.3 (2026-11-24): Taki couldn't reach the API key box (bottom of the page) once the keyboard was up. Now: with no key
 saved, "ChatGPT settings" sits at the TOP of the phone page (moved back to the bottom after Save; never moved while
 focused); `fitKeyboard()` shrinks `#scroll` to the visualViewport and scrolls the focused box into view; 45vh empty

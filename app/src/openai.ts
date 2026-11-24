@@ -4,8 +4,14 @@
 export interface Turn {
   role: 'user' | 'assistant'
   content: string
-  /** A photo sent with this message (small JPEG as a data: URL). */
+  /** Photos sent with this message (small JPEGs as data: URLs). */
+  images?: string[]
+  /** Older chats (0.4.1) kept a single photo here. */
   image?: string
+}
+
+export function turnImages(t: Turn): string[] {
+  return t.images ?? (t.image ? [t.image] : [])
 }
 export interface AiSettings { key: string; model: string }
 
@@ -50,9 +56,13 @@ export async function chat(s: AiSettings, turns: Turn[]): Promise<string> {
   // Photos cost tokens every time they are sent, so only those in the last 6 messages go along;
   // older ones become "[photo]".
   const messages = [{ role: 'system', content: SYSTEM }, ...recent.map((t, i) => {
-    if (!t.image) return { role: t.role, content: t.content }
-    if (i < recent.length - 6) return { role: t.role, content: '[photo] ' + t.content }
-    return { role: t.role, content: [{ type: 'text', text: t.content }, { type: 'image_url', image_url: { url: t.image } }] }
+    const imgs = turnImages(t)
+    if (!imgs.length) return { role: t.role, content: t.content }
+    if (i < recent.length - 6) return { role: t.role, content: `[${imgs.length} photo${imgs.length > 1 ? 's' : ''}] ` + t.content }
+    return {
+      role: t.role,
+      content: [{ type: 'text', text: t.content }, ...imgs.map(url => ({ type: 'image_url', image_url: { url } }))],
+    }
   })]
   const r = await call<{ choices?: Array<{ message?: { content?: string } }> }>(s, '/chat/completions', { model: s.model, messages })
   const text = r.choices?.[0]?.message?.content?.trim()
