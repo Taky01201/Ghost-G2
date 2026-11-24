@@ -2,7 +2,13 @@
 // Word for word, no AI. Headings are kept so the reader can jump to them.
 
 export interface Block { h: number; t: string } // h = 0 paragraph, 1..3 heading level, 9 = your ">>" marker
-export interface Doc { id: string; name: string; blocks: Block[]; added: number; top: number; chars: number }
+export interface Doc {
+  id: string; name: string; blocks: Block[]; added: number; chars: number
+  /** Old line-based place (before 0.8.4), no longer used. */
+  top: number
+  /** Where you stopped reading: character position in the laid-out text. */
+  at?: number
+}
 
 /** A line starting with ">>" in your file is a jump point: ">> Chapter 2". */
 export const MARKER = /^\s*>>\s*(.+?)\s*$/

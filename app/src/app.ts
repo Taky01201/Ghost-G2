@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.3'
+export const VERSION = '0.8.4'
 
 interface Screen {
   render(): { head: string; body: Body }
@@ -445,20 +445,29 @@ export class App {
   }
 
   /**
-   * Read a document (see textView: pages or scroll, text size). It always opens at the top.
+   * Read a document (see textView: pages or scroll, text size). It opens where you stopped.
    * A line starting with ">>" in the file is a jump point: the long press menu lists them first.
    */
   readerScreen(doc: Doc): Screen & { docId: string } {
-    // Always opens at the top of the file (Taki's choice: no remembered place).
+    // Your place is remembered as a character position in the text, so it is the same spot
+    // whatever the text size or Pages / Scroll (a line number would land elsewhere).
+    let lines: string[] = []
+    let saveTimer: ReturnType<typeof setTimeout> | undefined
     const view = this.textView({
       title: () => doc.name,
       menuTitle: 'READING',
       build: (wrap, per) => {
         const l = layout(doc, wrap)
+        lines = l.lines
         const jumps = l.heads.filter(h => h.h === MARK_H).map(h => ({ label: '» ' + h.t, line: h.line }))
         return { lines: l.lines, pages: paginate(l.lines, per, l.heads.map(h => h.line)), jumps }
       },
-      start: () => 0,
+      start: () => lineAtChar(lines, doc.at ?? 0),
+      onMove: top => {
+        doc.at = charAtLine(lines, top)
+        clearTimeout(saveTimer)
+        saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
+      },
     })
     return Object.assign(view, { docId: doc.id })
   }
@@ -627,6 +636,23 @@ function drawPicture(lines: string[], px: number): HTMLCanvasElement {
   g.textBaseline = 'top'
   lines.forEach((l, i) => g.fillText(l, PIC_PAD, PIC_PAD + i * lineHeight(px)))
   return c
+}
+
+/** Characters before a line (each line + its break), the same for any wrapping of the text. */
+export function charAtLine(lines: string[], line: number): number {
+  let n = 0
+  for (let i = 0; i < line && i < lines.length; i++) n += lines[i].length + 1
+  return n
+}
+
+/** The line that holds a character position. */
+export function lineAtChar(lines: string[], at: number): number {
+  let n = 0
+  for (let i = 0; i < lines.length; i++) {
+    n += lines[i].length + 1
+    if (n > at) return i
+  }
+  return Math.max(0, lines.length - 1)
 }
 
 // ---------- pages ----------

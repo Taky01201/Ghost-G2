@@ -78,6 +78,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.4 (2026-11-24): place memory is back (Taki: the display can turn off, so keep the place). Saved as `doc.at` = character
+position (`charAtLine` / `lineAtChar` in app.ts), so it is the same spot at any text size and in Pages or Scroll (the old
+line-based `doc.top` landed elsewhere after a size change; it is no longer used). Taki also wants Ghost ALWAYS ON:
+the SDK has no keep-awake / display timeout control (only `isWearing`); asked him to check the Even app's display
+settings, offered an experiment (tiny invisible update every ~10 s). Not built.
+
 0.8.3 (2026-11-24): Taki: documents should ALWAYS open at the top ("simple, no memory"). `doc.top` is no longer read or
 saved. Open question to him: in Pages with picture sizes the page seems to "step" (likely the 4 tiles arriving one by
 one); asked whether Normal pages are clean and whether to send tiles together and/or blank first. Not changed yet.
