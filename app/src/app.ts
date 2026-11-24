@@ -7,9 +7,9 @@ import { DEFAULT_AI, chat, checkAi, turnImages, type AiSettings } from './openai
 import { chatStore, newConvo, plainText, type Convo } from './chats'
 import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
-import { docStore, layout, parseMarkdown, type Doc } from './docs'
+import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.7.0'
+export const VERSION = '0.7.1'
 
 interface Screen {
   render(): { head: string; body: string | HTMLCanvasElement }
@@ -413,17 +413,19 @@ export class App {
         }
         const dot = (on: boolean) => (on ? '● ' : '○ ')
         const extra = o.extra?.(close) ?? []
+        const jumps = (get().jumps ?? []).map(j => ({ label: j.label, act: () => { close(); view.jump(j.line) } }))
         const list = this.menu(o.menuTitle, () => [
           { label: dot(mode() === 'page') + 'Pages', act: () => setMode('page') },
           { label: dot(mode() === 'flow') + 'Scroll (flows like a phone, normal text)', act: () => setMode('flow') },
           ...TEXT_SIZES.map(t => ({ label: dot(size() === t.id) + `Text: ${t.label}`, act: () => setSize(t.id) })),
           ...extra,
+          ...jumps,
           ...pages.map((from, i) => {
             const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
             return { label: `${i + 1}   ${first}`, act: () => { close(); view.jump(from) } }
           }),
         ], () => `${pages.length} pages`)
-        list.sel = 2 + TEXT_SIZES.length + extra.length + pageNow()
+        list.sel = 2 + TEXT_SIZES.length + extra.length + jumps.length + pageNow()
         this.push(list)
       },
     }
@@ -437,7 +439,10 @@ export class App {
       () => `${this.docs.length}  ${clock()}`)
   }
 
-  /** Read a document (see textView: pages or scroll, text size). Your place is remembered. */
+  /**
+   * Read a document (see textView: pages or scroll, text size). Your place is remembered.
+   * A line starting with ">>" in the file is a jump point: the long press menu lists them first.
+   */
   readerScreen(doc: Doc): Screen & { docId: string } {
     let saveTimer: ReturnType<typeof setTimeout> | undefined
     const view = this.textView({
@@ -445,7 +450,8 @@ export class App {
       menuTitle: 'READING',
       build: (wrap, per) => {
         const l = layout(doc, wrap)
-        return { lines: l.lines, pages: paginate(l.lines, per, l.heads.map(h => h.line)) }
+        const jumps = l.heads.filter(h => h.h === MARK_H).map(h => ({ label: '» ' + h.t, line: h.line }))
+        return { lines: l.lines, pages: paginate(l.lines, per, l.heads.map(h => h.line)), jumps }
       },
       start: () => Math.max(0, doc.top || 0),
       onMove: top => {
@@ -559,7 +565,13 @@ export class App {
 // means one line at a time, quickly, slowing down at the end like a flick on a phone.
 
 export type TextView = Screen & { flow: Flow; jump(line: number): void; newest(): number }
-export interface Built { lines: string[]; pages: number[]; newest?: number }
+export interface Built {
+  lines: string[]
+  pages: number[]
+  newest?: number
+  /** Places to jump to, listed in the long press menu before the pages (your ">>" markers). */
+  jumps?: Array<{ label: string; line: number }>
+}
 
 // ---------- text sizes ----------
 // Normal = the glasses' own font. Smaller sizes are drawn on the phone and sent as a picture.
@@ -705,7 +717,11 @@ Pages: swipe down or tap for the next page, swipe up for the previous one.
 
 Scroll: swipe and the text flows line by line, like on a phone. Swipe again quickly to go further. Tap to stop it anywhere. Tap again and it flows by itself, slowly, until you tap.
 
-The long press menu also lists every page, so you can jump anywhere. Double tap: back to your documents.
+The long press menu also lists every page, so you can jump anywhere.
+
+>> Jump points
+
+Put a line starting with two arrows (>>) in your own file, like ">> Chapter 2". It shows here with a » sign, and the long press menu lists it first, so you can jump straight to it. This line above is one. Double tap: back to your documents.
 
 ## Files you can add
 

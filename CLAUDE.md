@@ -77,6 +77,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.7.1 (2026-11-24): jump points written in the file, asked by Taki (he declined glasses bookmarks: "only the marker in
+the file"). A line starting with `>>` (`>> Chapter 2`) in .txt / .md / PDF text becomes a marker block (h 9, `MARKER`,
+`splitMarkers` in docs.ts; Markdown's blockquote rule leaves `>>` lines alone). Shown as "» Chapter 2", starts a new
+page like a heading, and the long press menu lists the markers before the pages. Files added BEFORE 0.7.1 must be
+added again (markers are found when a file is read). Parsers tested with esbuild + node; menu not re-tested.
+
 0.7.0 (2026-11-24): text size, asked by Taki ("how much to zoom, see more text with smaller letters"). The glasses have
 ONE font size, so Medium / Small / Tiny (20 / 17 / 14 px, about 10 / 11 / 14 lines vs 8) draw the page on the phone
 (canvas, system font, white on black) and send it as 4 image tiles of 288x126 under the head line (`Ui` picture mode:

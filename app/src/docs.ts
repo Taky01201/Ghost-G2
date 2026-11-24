@@ -1,8 +1,28 @@
 // Documents: text pulled out of a file on the phone, kept on the phone (IndexedDB), read on the glasses.
 // Word for word, no AI. Headings are kept so the reader can jump to them.
 
-export interface Block { h: number; t: string } // h = 0 paragraph, 1..3 heading level
+export interface Block { h: number; t: string } // h = 0 paragraph, 1..3 heading level, 9 = your ">>" marker
 export interface Doc { id: string; name: string; blocks: Block[]; added: number; top: number; chars: number }
+
+/** A line starting with ">>" in your file is a jump point: ">> Chapter 2". */
+export const MARKER = /^\s*>>\s*(.+?)\s*$/
+export const MARK_H = 9
+
+/** Split every ">>" line out of the paragraphs into its own marker block. */
+function splitMarkers(blocks: Block[]): Block[] {
+  const out: Block[] = []
+  for (const b of blocks) {
+    if (b.h) { out.push(b); continue }
+    let para: string[] = []
+    const flush = () => { if (para.join('').trim()) out.push({ h: 0, t: para.join('\n').trim() }); para = [] }
+    for (const line of b.t.split('\n')) {
+      const m = line.match(MARKER)
+      if (m) { flush(); out.push({ h: MARK_H, t: m[1] }) } else para.push(line)
+    }
+    flush()
+  }
+  return out
+}
 
 // ---------- reading files ----------
 export async function readFile(file: File): Promise<Doc> {
@@ -65,6 +85,8 @@ export async function parsePdf(data: ArrayBuffer): Promise<Block[]> {
     let para = ''
     lines.forEach((ln, i) => {
       const text = ln.text.replace(/\s+/g, ' ').trim()
+      const mark = text.match(MARKER)
+      if (mark) { if (para) { out.push({ h: 0, t: para }); para = '' } out.push({ h: MARK_H, t: mark[1] }); return }
       const h = headingLevel(ln)
       if (h) { if (para) { out.push({ h: 0, t: para }); para = '' } out.push({ h, t: text }); return }
       const prev = lines[i - 1]
@@ -83,7 +105,7 @@ export async function parsePdf(data: ArrayBuffer): Promise<Block[]> {
 }
 
 export function parsePlain(text: string): Block[] {
-  return text.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map(p => ({ h: 0, t: p.replace(/[ \t]+\n/g, '\n').trim() }))
+  return splitMarkers(text.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map(p => ({ h: 0, t: p.replace(/[ \t]+\n/g, '\n').trim() })))
 }
 
 /** Markdown to plain reading text: headings kept as headings, formatting marks removed. */
@@ -102,10 +124,10 @@ export function parseMarkdown(md: string): Block[] {
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { flush(); continue } // horizontal rule
     const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
     if (item) { para.push(item[1] + (/\d/.test(item[2]) ? item[2] : '-') + ' ' + inline(item[3])); continue }
-    para.push(inline(line.replace(/^\s*>\s?/, '')))
+    para.push(MARKER.test(line) ? line : inline(line.replace(/^\s*>\s?/, '')))
   }
   flush()
-  return out
+  return splitMarkers(out)
 }
 
 function inline(s: string): string {
@@ -146,14 +168,14 @@ export const docStore = {
   remove: (id: string) => run('readwrite', s => s.delete(id)),
 }
 
-/** Wrapped lines for the reader, plus where each heading starts (for the contents list). */
+/** Wrapped lines for the reader, plus where each heading / ">>" marker starts. */
 export function layout(doc: Doc, wrap: (t: string) => string[]): { lines: string[]; heads: Array<{ h: number; t: string; line: number }> } {
   const lines: string[] = []
   const heads: Array<{ h: number; t: string; line: number }> = []
   doc.blocks.forEach((b, i) => {
     if (i) lines.push('')
     if (b.h) heads.push({ h: b.h, t: b.t, line: lines.length })
-    lines.push(...wrap(b.h ? b.t.toUpperCase() : b.t))
+    lines.push(...wrap(b.h === MARK_H ? '» ' + b.t : b.h ? b.t.toUpperCase() : b.t))
   })
   return { lines, heads }
 }
