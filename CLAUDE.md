@@ -4,6 +4,29 @@ Owner: Taki (Budapest). Writes in English or Hungarian; answer in the language o
 Plain, practical, step-by-step. Say what is verified vs. an estimate. He trades futures (MNQ via
 NinjaTrader) and uses his own journal app TradingBuddy (`Taky01201/TradingJournal`).
 
+## Handoff (2026-11-24): start here
+Work so far was done in a cloud session. Taki now continues on his **Windows PC** with Claude Code in CMD.
+
+**Immediate task:** get Ghost onto his G2 for the first time (dev mode, no Tailscale, no brain):
+1. Node.js 22 LTS installed? (`node -v`). If not: nodejs.org.
+2. In this repo: `cd app`, `npm install`, `npm run dev` (Vite on port 5173, `host: true`).
+3. Second CMD window in `app`: `npm run qr` (Even CLI prints a QR for `http://<PC LAN IP>:5173`).
+   If the IP is wrong: `npx evenhub qr --ip <IPv4 from ipconfig> --port 5173`.
+4. iPhone on the **same Wi-Fi** as the PC. Even app → Even Hub → enable developer mode → Scan QR.
+5. Windows Firewall may block port 5173: allow Node.js on Private networks when Windows asks
+   (or the phone shows "Couldn't connect"). Wi-Fi with client isolation (some routers/guest networks)
+   also blocks it: use a normal home network or the iPhone hotspot for the PC.
+6. On the phone page (Ghost inside the Even app): add a PDF/.txt/.md → glasses: Documents → read.
+
+Then ask him: does scrolling feel right (lines per swipe 1/3/page on the phone page)? Does the touchpad
+swipe direction feel natural? Fix what he reports first. Dev mode dies when the phone locks; later make a
+private build (`npm run pack`, `evenhub login`, `evenhub create ghost.ehpk ...`) so it stays installed.
+
+He has the glasses but **no R1 ring yet** (comes after he confirms the size). First impression: not sure
+what to use them for; the reader is what he asked for. Don't push extra features; ask before big changes.
+Also discussed (not started): anti-tilt messages when heart rate spikes (R1 heart rate is NOT in the
+SDK; idea = Bluetooth chest strap read by the PC brain, or TradingBuddy loss/revenge triggers).
+
 ## What this is
 His own app for **Even G2 glasses + R1 ring** (ordered Nov 2026; glasses first, ring ~2 weeks later),
 built on Even's **official Even Hub SDK**. Decided against reverse-engineering (g2-kit) and a custom
@@ -68,7 +91,7 @@ status, phone page. Tested in the simulator with a fake ChatGPT; NOT yet on real
    tilt/revenge warnings (brain reads the journal data on the PC). Urgent alerts as iPhone notifications.
 4. Photo questions (iPhone camera via SDK, later the XIAO ESP32S3 + OV5640 clip-on camera).
 5. Class/meeting recorder (G2 mic → brain, saved offline, summarise only on request), own Conversate-style hints.
-6. Documents reader (.docx/.txt/.md), flashcards, Budapest metro (BKK), R1 controls tuning when the ring arrives.
+6. Documents: .docx support (done: pdf/txt/md), flashcards, Budapest metro (BKK), R1 controls tuning when the ring arrives.
 
 Design prototype of all screens: https://claude.ai/artifact/WY9CeLXG9mgLZ4Z2bJkGRK (web simulator).
 Older DIY-glasses hardware project ("Ghost G2" 3D model): https://claude.ai/artifact/WjcTwQZkTpyQyW6TiAdVyx
