@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.5'
+export const VERSION = '0.8.6'
 
 interface Screen {
   render(): { head: string; body: Body }
