@@ -5,29 +5,30 @@ Taki's own app for the **Even Realities G2** glasses and **R1** ring, built on E
 notifications) keep working; Ghost is one more app in the glasses menu.
 
 ```
-G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view, screens only)
-                                               │  HTTPS over Tailscale (private)
+G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view: screens + phone page)
+                                               │  HTTPS, only when you press Send
                                                ▼
-                                     Your PC: Ghost brain
-                                     (OpenAI key, ChatGPT, local logs)
+                                         OpenAI (ChatGPT)
 ```
 
-- `app/`: the Even Hub app (Vite + TypeScript). Draws the screens, reads the touchpad and the ring.
-- `brain/`: one Node file that runs on your PC. Holds the OpenAI key, calls ChatGPT, logs every
-  question and answer to `brain/data/` on your PC.
+- `app/`: the Even Hub app (Vite + TypeScript). Draws the screens, reads the touchpad and the ring,
+  and the phone page inside the Even app.
+- `brain/`: an optional Node server for your PC (not used by the app right now; kept for later).
 
-## What works now (0.3.0)
+## What works now (0.4.0)
 
 - **Documents**: add .pdf, .txt and .md files on the phone page; read them on the glasses **page by
   page**: swipe down or tap = next page, swipe up = previous page, long press = contents (go to any
   page in a few steps, headings, PDF pages, 25/50/75%), double tap = back. Your page is remembered. Works without the PC: the text is read on the phone and stays there.
   PDFs need real text (scanned pages are pictures and have none).
 - Home menu, quick bar (long press anywhere), back (double tap), exit confirmation on the home screen.
-- **Ask AI**: ready-made questions, or type with the touchpad/ring keyboard (letter groups +
-  word suggestions). Answers scroll line by line; tap for a follow-up question.
-- **Recent answers**, **Shopping list** (tick items on the glasses, add them on the phone),
-  **Status** (is the brain reachable, which model, last input device).
-- Phone page inside the Even app: ask from the phone, shopping list, ready-made questions, settings.
+- **ChatGPT**: chat with ChatGPT on the Ghost phone page; every conversation is on the glasses under
+  ChatGPT, page by page with YOU / CHATGPT labels, opening at the newest message and following new ones.
+  You can also ask from the glasses (ready-made questions or the touchpad/ring keyboard) and tap for a
+  follow-up. Needs your own OpenAI API key (phone page → ChatGPT settings). Chats are saved on the phone.
+- **Shopping list** (tick items on the glasses, add them on the phone), **Status** (ChatGPT key/model
+  check, last input device).
+- Phone page inside the Even app: ChatGPT chat, documents, shopping list, ready-made questions, settings.
 - Every control works from the **glasses touchpad** and the **R1 ring** (same gestures).
 
 ## Controls
@@ -39,26 +40,10 @@ G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view, screens o
 | Double tap | Back; while typing: delete a letter; on Home: exit |
 | Long press | Quick bar; while typing: Send / Clear / Cancel |
 
-## Set it up on your PC (Windows)
+## Set it up (Windows PC as the workshop)
 
 1. Install **Node.js 22 LTS** from nodejs.org.
-2. Brain:
-   ```bash
-   cd brain
-   copy .env.example .env
-   ```
-   Edit `brain/.env`: set `GHOST_KEY` (any long random password) and `OPENAI_API_KEY`
-   (platform.openai.com; set a monthly spending limit there). Then:
-   ```bash
-   node server.mjs
-   ```
-3. **Tailscale** on the PC and the iPhone (same account). Publish the brain to your own devices only:
-   ```bash
-   tailscale serve --bg 8787
-   ```
-   It prints an address like `https://your-pc.your-tailnet.ts.net`. Put that address in
-   `app/app.json` → `network` → `whitelist`, and on the Ghost phone page with the `GHOST_KEY`.
-4. App, for testing on the glasses with live reload:
+2. App, for testing on the glasses with live reload:
    ```bash
    cd app
    npm install
@@ -66,13 +51,18 @@ G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view, screens o
    npm run qr
    ```
    In the Even app: Even Hub tab → developer mode → Scan QR.
-5. Without glasses: `npm run simulate` (Even's simulator; keyboard shortcuts stand in for the touchpad).
-
-To install it for good (no PC needed for the app itself): `npm run pack`, then upload the `.ehpk`
-as a private build with Even's CLI (`evenhub login`, `evenhub create`) and install it from the Even app.
+3. On the Ghost phone page → ChatGPT settings: paste your OpenAI API key (platform.openai.com → API keys;
+   set a monthly spending limit there).
+4. Install it for good (no QR, survives the phone locking), in `app`:
+   ```bash
+   npm run pack
+   npx evenhub login
+   npx evenhub create ghost.ehpk --name "Ghost" --tagline "My reader for the G2" --icon icon.png
+   ```
+   Then add yourself as a tester (`npx evenhub testers add <email>`), `npx evenhub promote <version> --to beta`,
+   and install it from the Even app.
 
 ## Privacy
 
-- The OpenAI key stays on the PC. The app only knows the brain's address and access key.
-- ChatGPT gets a question only when you send one. Logs are files on your PC (`brain/data/`).
-- The brain listens only on the PC itself; Tailscale makes it reachable from your own devices only.
+- The OpenAI key is saved only on your phone (in the Even app's storage for Ghost).
+- ChatGPT gets a message only when you press Send. Conversations and documents stay on the phone.

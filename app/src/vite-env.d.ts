@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_BRAIN_URL?: string
-  readonly VITE_BRAIN_KEY?: string
+  /** Testing only: send ChatGPT requests to a fake server instead of api.openai.com. */
+  readonly VITE_OPENAI_URL?: string
+  /** Testing only: a stand-in key for that fake server. */
+  readonly VITE_OPENAI_KEY?: string
 }

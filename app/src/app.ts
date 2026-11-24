@@ -3,22 +3,25 @@
 //   swipe up/down = move / scroll   tap = select   double tap = back   long press = quick bar
 import type { Action, Source } from './input'
 import { BODY_LINES, INNER_W, Ui, headLine, listBody, wrapBody } from './ui'
-import { Brain, type BrainSettings, type Turn } from './brain'
+import { DEFAULT_AI, chat, checkAi, type AiSettings } from './openai'
+import { chatStore, newConvo, plainText, type Convo } from './chats'
 import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.3.3'
+export const VERSION = '0.4.0'
 
 interface Screen {
   render(): { head: string; body: string }
   on(action: Action): void
   /** Optional: own long-press behaviour (otherwise the quick bar opens). */
   hold?(): void
+  /** Which screen this is, so a new chat from the phone knows whether it may take over the lens. */
+  kind?: 'home' | 'chats' | 'convo'
+  convoId?: string
 }
 
 export interface ShopItem { text: string; done: boolean }
-export interface Chat { q: string; a: string; at: number }
 export interface Settings { [key: string]: unknown }
 
 const clock = () => {
@@ -28,9 +31,9 @@ const clock = () => {
 
 export class App {
   private stack: Screen[] = []
-  brain: Brain
+  ai: AiSettings = { ...DEFAULT_AI }
   shop: ShopItem[] = []
-  chats: Chat[] = []
+  convos: Convo[] = []
   settings: Settings = {}
   presets: string[] = [
     'Give me one useful idea for today.',
@@ -42,13 +45,12 @@ export class App {
   /** Called when something the phone page shows has changed. */
   onChange: () => void = () => {}
 
-  constructor(private ui: Ui, private store: Store, brainSettings: BrainSettings) {
-    this.brain = new Brain(brainSettings)
-  }
+  constructor(private ui: Ui, private store: Store) {}
 
   async start(): Promise<void> {
     this.shop = await this.store.get('shop', [] as ShopItem[])
-    this.chats = await this.store.get('chats', [] as Chat[])
+    this.ai = { ...DEFAULT_AI, ...(await this.store.get('ai', {} as Partial<AiSettings>)) }
+    try { this.convos = await chatStore.all() } catch (e) { console.error('Ghost: chats unavailable', e) }
     this.settings = { ...this.settings, ...(await this.store.get('settings', {} as Partial<Settings>)) }
     this.presets = await this.store.get('presets', this.presets)
     try { this.docs = await docStore.all() } catch (e) { console.error('Ghost: documents unavailable', e) }
@@ -93,10 +95,9 @@ export class App {
 
   // ---------- data saved on the phone ----------
   async saveShop(): Promise<void> { await this.store.set('shop', this.shop); this.onChange() }
-  async saveChats(): Promise<void> { await this.store.set('chats', this.chats.slice(0, 30)); this.onChange() }
   async saveSettings(): Promise<void> { await this.store.set('settings', this.settings); this.onChange() }
   async savePresets(): Promise<void> { await this.store.set('presets', this.presets); this.onChange() }
-  async setBrain(s: BrainSettings): Promise<void> { this.brain.settings = s; await this.store.set('brain', s) }
+  async setAi(s: AiSettings): Promise<void> { this.ai = s; await this.store.set('ai', s); this.draw() }
 
   addShop(text: string): void {
     const t = text.trim()
@@ -122,10 +123,69 @@ export class App {
     this.draw()
   }
 
-  /** A question typed on the phone shows its answer on the glasses. */
-  askFromPhone(q: string): void {
-    if (!q.trim()) return
-    this.push(this.answerScreen(q.trim(), []))
+  // ---------- ChatGPT ----------
+  /**
+   * Send a message to ChatGPT, in a conversation (or a new one when convo is null).
+   * The conversation is saved on the phone and shown on the glasses as it grows.
+   */
+  async send(convo: Convo | null, text: string, from: 'phone' | 'glasses'): Promise<Convo | null> {
+    const t = text.trim()
+    if (!t) return convo
+    const c = convo ?? newConvo(t)
+    if (c.pending) return c
+    c.turns.push({ role: 'user', content: t })
+    await this.answer(c, from)
+    return c
+  }
+
+  /** Ask again after an error (the question is already the last message). */
+  retry(c: Convo): void {
+    if (!c.pending && c.turns.at(-1)?.role === 'user') void this.answer(c, 'glasses')
+  }
+
+  private async answer(c: Convo, from: 'phone' | 'glasses'): Promise<void> {
+    c.pending = true
+    c.error = ''
+    this.touch(c)
+    this.showConvo(c, from)
+    try {
+      const reply = await chat(this.ai, c.turns)
+      c.turns.push({ role: 'assistant', content: reply })
+    } catch (e) {
+      c.error = (e as Error).message
+    }
+    c.pending = false
+    this.touch(c)
+  }
+
+  /** Something in a conversation changed: move it to the top, save it, redraw phone and lens. */
+  private touch(c: Convo): void {
+    c.updated = Date.now()
+    this.convos = [c, ...this.convos.filter(x => x.id !== c.id)]
+    void chatStore.put(c).catch(e => console.error('Ghost: could not save chat', e))
+    this.onChange()
+    this.draw()
+  }
+
+  async removeConvo(id: string): Promise<void> {
+    this.convos = this.convos.filter(c => c.id !== id)
+    try { await chatStore.remove(id) } catch { /* already gone */ }
+    this.stack = this.stack.filter(s => s.convoId !== id)
+    if (!this.stack.length) this.stack = [this.homeScreen()]
+    this.onChange()
+    this.draw()
+  }
+
+  /**
+   * Show a conversation on the lens. A message sent on the phone takes over the lens only from the
+   * home screen or the chat screens, never in the middle of a document or while typing.
+   */
+  private showConvo(c: Convo, from: 'phone' | 'glasses'): void {
+    const top = this.stack[this.stack.length - 1]
+    if (top?.convoId === c.id) return // already open; it follows the new message by itself
+    if (from === 'phone' && !(top && (top.kind === 'home' || top.kind === 'chats' || top.kind === 'convo'))) return
+    if (top?.kind === 'convo') this.replaceTop(this.convoScreen(c))
+    else this.push(this.convoScreen(c))
   }
 
   // ---------- screens ----------
@@ -153,35 +213,110 @@ export class App {
   }
 
   homeScreen(): Screen {
-    return this.menu('GHOST ' + VERSION, () => [
+    return Object.assign(this.menu('GHOST ' + VERSION, () => [
       { label: 'Documents', act: () => this.push(this.docsScreen()) },
-      { label: 'Ask AI', act: () => this.push(this.askScreen()) },
+      { label: 'ChatGPT', act: () => this.push(this.chatsScreen()) },
       { label: 'Shopping list', act: () => this.push(this.shopScreen()) },
-      { label: 'Recent answers', act: () => this.push(this.chatsScreen()) },
       { label: 'Status', act: () => this.push(this.statusScreen()) },
-    ])
+    ]), { kind: 'home' as const })
   }
 
   quickBar(): Screen {
     return this.menu('QUICK BAR', () => [
       { label: 'Home', act: () => this.home() },
-      { label: 'Ask AI', act: () => { this.home(); this.push(this.askScreen()) } },
+      { label: 'ChatGPT', act: () => { this.home(); this.push(this.chatsScreen()) } },
       { label: 'Shopping list', act: () => { this.home(); this.push(this.shopScreen()) } },
       { label: 'Close', act: () => this.pop() },
     ])
   }
 
+  /** New question from the glasses: type it, or pick a ready-made one. */
   askScreen(): Screen {
-    return this.menu('ASK AI', () => [
-      { label: 'Type a question', act: () => this.push(this.keyboard('Your question', '', q => this.replaceTop(this.answerScreen(q, [])))) },
-      ...this.presets.map(p => ({ label: p, act: () => this.push(this.answerScreen(p, [])) })),
+    const ask = (q: string) => { this.pop(); void this.send(null, q, 'glasses') }
+    return this.menu('NEW QUESTION', () => [
+      { label: 'Type a question', act: () => this.push(this.keyboard('Your question', '', q => { this.pop(); ask(q) })) },
+      ...this.presets.map(p => ({ label: p, act: () => ask(p) })),
     ])
   }
 
+  /** Every ChatGPT conversation, newest first. Chats you have on the phone page show up here. */
   chatsScreen(): Screen {
-    return this.menu('RECENT ANSWERS', () => this.chats.length
-      ? this.chats.map(c => ({ label: c.q, act: () => this.push(this.answerScreen(c.q, [], c.a)) }))
-      : [{ label: '(nothing yet)', act: () => {} }])
+    const s = this.menu('CHATGPT', () => [
+      ...this.convos.map(c => ({ label: (c.pending ? '… ' : '') + c.title, act: () => this.push(this.convoScreen(c)) })),
+      { label: '+ New question', act: () => this.push(this.askScreen()) },
+    ], () => `${this.convos.length}  ${clock()}`)
+    return Object.assign(s, { kind: 'chats' as const })
+  }
+
+  /**
+   * One conversation, page by page, like a document. YOU / CHATGPT above each message.
+   * It opens at the newest message and follows new ones while it is open.
+   *   swipe down or tap = next page   swipe up = previous page   double tap = back
+   *   tap on the last page = ask a follow-up   long press = follow-up, newest, every page
+   */
+  convoScreen(c: Convo): Screen {
+    let built = { key: '', lines: [] as string[], pages: [0], newest: 0 }
+    const get = () => {
+      const key = `${c.turns.length}|${c.pending ? 1 : 0}|${c.error || ''}`
+      if (key === built.key) return built
+      const lines: string[] = []
+      const heads: number[] = []
+      let newest = 0
+      const block = (label: string, text: string) => {
+        if (lines.length) lines.push('')
+        heads.push(lines.length)
+        lines.push(label)
+        lines.push(...wrapBody(text))
+      }
+      c.turns.forEach((t, i) => {
+        // The newest page starts at ChatGPT's newest answer, or at your question while it thinks.
+        if (i === c.turns.length - 1) newest = lines.length + (lines.length ? 1 : 0)
+        block(t.role === 'user' ? 'YOU' : 'CHATGPT', t.role === 'user' ? t.content : plainText(t.content))
+      })
+      if (c.pending) block('CHATGPT', 'Thinking...')
+      if (c.error) block('NO ANSWER', `${c.error}\n\ntap: try again`)
+      const pages = paginate(lines, BODY_LINES, heads)
+      built = { key, lines, pages, newest: pageOf(pages, newest) }
+      page = built.newest // something new arrived: show it
+      return built
+    }
+    let page = 0
+    get()
+    const last = () => get().pages.length - 1
+    const followUp = () => this.push(this.keyboard('Follow-up', '', q => { this.pop(); void this.send(c, q, 'glasses') }))
+    const screen: Screen = {
+      kind: 'convo',
+      convoId: c.id,
+      render: () => {
+        const { lines, pages } = get()
+        page = Math.min(Math.max(0, page), pages.length - 1)
+        return { head: headLine(fit(c.title, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`), body: pageText(lines, pages, page) }
+      },
+      on: a => {
+        if (a === 'back') { this.pop(); return }
+        if (a === 'up') { if (page > 0) { page--; this.draw() } return }
+        if (a === 'down') { if (page < last()) { page++; this.draw() } return }
+        if (a === 'select') {
+          if (page < last()) { page++; this.draw() }
+          else if (c.error) this.retry(c)
+          else if (!c.pending) followUp()
+        }
+      },
+      hold: () => {
+        const { lines, pages } = get()
+        const list = this.menu('CHAT', () => [
+          { label: 'Ask a follow-up', act: () => { this.popTo(screen); followUp() } },
+          { label: 'Newest message', act: () => { page = get().newest; this.popTo(screen) } },
+          ...pages.map((from, i) => {
+            const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
+            return { label: `${i + 1}   ${first}`, act: () => { page = i; this.popTo(screen) } }
+          }),
+        ], () => `${pages.length} pages`)
+        list.sel = 2 + page
+        this.push(list)
+      },
+    }
+    return screen
   }
 
   docsScreen(): Screen {
@@ -309,72 +444,28 @@ export class App {
   }
 
   statusScreen(): Screen {
-    let state = 'checking...'
-    let model = ''
+    let state = ''
     const check = async () => {
       state = 'checking...'; this.draw()
-      try {
-        const h = await this.brain.health()
-        state = h.ai ? 'connected' : 'connected, but no OpenAI key on the PC'
-        model = h.model || ''
-      } catch (e) { state = (e as Error).message }
+      try { await checkAi(this.ai); state = 'ready' } catch (e) { state = (e as Error).message }
       this.draw()
     }
-    void check()
+    if (this.ai.key) void check()
+    else state = 'no key yet (add it on the phone page)'
     return {
       render: () => {
         const lines = [
-          'Brain:  ' + state,
-          'AI model:  ' + (model || '-'),
-          'Address:  ' + fit(this.brain.settings.url, INNER_W - 90),
+          ...wrapBody('ChatGPT:  ' + state),
+          'Model:  ' + this.ai.model,
+          'Chats saved:  ' + this.convos.length,
           'Last input:  ' + (this.lastSource === 'ring' ? 'R1 ring' : this.lastSource === 'glasses' ? 'glasses touchpad' : '-'),
           'Version:  ' + VERSION,
           '',
           'tap: check again   double tap: back',
-        ]
+        ].slice(-BODY_LINES)
         return { head: headLine('STATUS', clock()), body: lines.join('\n') }
       },
       on: a => { if (a === 'select') void check(); else if (a === 'back') this.pop() },
-    }
-  }
-
-  answerScreen(question: string, history: Turn[], ready?: string): Screen {
-    let answer = ready ?? ''
-    let state: 'loading' | 'error' | 'done' = ready !== undefined ? 'done' : 'loading'
-    let error = ''
-    let lines: string[] = []
-    let pages: number[] = [0]
-    let page = 0
-    const relayout = () => { page = 0; lines = wrapBody(state === 'done' ? answer : state === 'error' ? `${error}\n\ntap: try again   double tap: back` : 'Thinking...'); pages = paginate(lines) }
-    const run = async () => {
-      state = 'loading'; relayout(); this.draw()
-      try {
-        const r = await this.brain.ask(question, history)
-        answer = r.answer.trim(); state = 'done'
-        this.chats.unshift({ q: question, a: answer, at: Date.now() })
-        void this.saveChats()
-      } catch (e) { error = (e as Error).message; state = 'error' }
-      relayout(); this.draw()
-    }
-    relayout()
-    if (state === 'loading') void run()
-    return {
-      render: () => {
-        const pos = pages.length > 1 ? `${page + 1}/${pages.length}` : ''
-        return { head: headLine(fit('AI · ' + question, INNER_W - 120), pos), body: pageText(lines, pages, page) }
-      },
-      on: a => {
-        if (a === 'down') { if (page < pages.length - 1) { page++; this.draw() } }
-        else if (a === 'up') { if (page > 0) { page--; this.draw() } }
-        else if (a === 'back') this.pop()
-        else if (a === 'select') {
-          if (state === 'error') void run()
-          else if (state === 'done') {
-            const next: Turn[] = [...history, { role: 'user', content: question }, { role: 'assistant', content: answer }]
-            this.push(this.keyboard('Follow-up', '', q => this.replaceTop(this.answerScreen(q, next))))
-          }
-        }
-      },
     }
   }
 

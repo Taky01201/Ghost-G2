@@ -1,6 +1,8 @@
 // The phone side of Ghost: the page you see inside the Even app on your iPhone.
-// It is the fallback keyboard (ask from the phone, add shopping items) and the settings.
+// Chat with ChatGPT here (every conversation shows on the glasses too), add documents and
+// shopping items, and the settings.
 import type { App } from './app'
+import type { Convo } from './chats'
 import { readFile } from './docs'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -8,7 +10,16 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 export function mountPhonePage(app: App): void {
   const root = $('app')
   root.innerHTML = `
-    <header><h1>Ghost</h1><p>Your app on the G2. Use the glasses touchpad or the R1 ring; this page is the backup keyboard and the settings.</p></header>
+    <header><h1>Ghost</h1><p>Your app on the G2. Use the glasses touchpad or the R1 ring; this page is the keyboard and the settings.</p></header>
+
+    <section>
+      <h2>ChatGPT</h2>
+      <p class="hint">Chat here; the conversation is on your glasses under ChatGPT, any time.</p>
+      <div class="row"><select id="convoPick"></select><button id="convoDel" class="small">Delete</button></div>
+      <div id="log"></div>
+      <textarea id="msg" rows="3" placeholder="Message ChatGPT"></textarea>
+      <button id="send">Send</button>
+    </section>
 
     <section>
       <h2>Documents</h2>
@@ -20,12 +31,6 @@ export function mountPhonePage(app: App): void {
 
 
     <section>
-      <h2>Ask from the phone</h2>
-      <textarea id="q" rows="3" placeholder="Type a question; the answer appears on the glasses"></textarea>
-      <button id="ask">Ask</button>
-    </section>
-
-    <section>
       <h2>Shopping list</h2>
       <form id="shopForm"><input id="shopItem" placeholder="Add an item" autocomplete="off"><button>Add</button></form>
       <ul id="shopList"></ul>
@@ -33,20 +38,56 @@ export function mountPhonePage(app: App): void {
 
     <section>
       <h2>Ready-made questions</h2>
-      <p class="hint">One per line. They appear under Ask AI on the glasses.</p>
+      <p class="hint">One per line. They appear under ChatGPT → New question on the glasses.</p>
       <textarea id="presets" rows="4"></textarea>
       <button id="savePresets">Save questions</button>
     </section>
 
     <section>
-      <h2>Brain on your PC</h2>
-      <label>Address <input id="url" placeholder="https://your-pc.your-tailnet.ts.net" autocomplete="off"></label>
-      <label>Access key <input id="key" type="password" placeholder="The GHOST_KEY from the brain's .env" autocomplete="off"></label>
-      <button id="saveBrain">Save</button>
+      <h2>ChatGPT settings</h2>
+      <p class="hint">Your OpenAI API key (platform.openai.com → API keys). It is saved only on this phone. You pay OpenAI per message; set a monthly limit there.</p>
+      <label>API key <input id="key" type="password" placeholder="sk-..." autocomplete="off"></label>
+      <label>Model <input id="model" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <button id="saveAi">Save</button>
       <p id="saved" class="hint"></p>
     </section>`
 
+  // The conversation shown in the chat box. null = a new chat (made when you send).
+  let current: Convo | null = null
+  const renderChat = () => {
+    if (current && !app.convos.includes(current)) current = null
+    const pick = $('convoPick') as HTMLSelectElement
+    pick.innerHTML = ''
+    const add = (value: string, text: string) => {
+      const o = document.createElement('option')
+      o.value = value
+      o.textContent = text
+      pick.append(o)
+    }
+    add('', '+ New chat')
+    app.convos.forEach(c => add(c.id, c.title))
+    pick.value = current?.id ?? ''
+    $('convoDel').hidden = !current
+
+    const log = $('log')
+    log.innerHTML = ''
+    const bubble = (cls: string, text: string) => {
+      const d = document.createElement('div')
+      d.className = 'msg ' + cls
+      d.textContent = text
+      log.append(d)
+    }
+    for (const t of current?.turns ?? []) bubble(t.role === 'user' ? 'you' : 'gpt', t.content)
+    if (current?.pending) bubble('gpt wait', 'ChatGPT is thinking...')
+    if (current?.error) bubble('err', current.error)
+    if (!app.ai.key) bubble('err', 'Add your OpenAI API key under ChatGPT settings below first.')
+    log.hidden = !log.childElementCount
+    log.scrollTop = log.scrollHeight
+    ;($('send') as HTMLButtonElement).disabled = !!current?.pending
+  }
+
   const render = () => {
+    renderChat()
     const docs = $('docList')
     docs.innerHTML = ''
     app.docs.forEach(d => {
@@ -78,7 +119,6 @@ export function mountPhonePage(app: App): void {
     })
     if (!app.shop.length) ul.innerHTML = '<li class="hint">Nothing on the list yet.</li>'
     ;($('presets') as HTMLTextAreaElement).value = app.presets.join('\n')
-    ;($('url') as HTMLInputElement).value = app.brain.settings.url
   }
   app.onChange = render
 
@@ -98,10 +138,25 @@ export function mountPhonePage(app: App): void {
     input.value = ''
   }
 
-  $('ask').onclick = () => {
-    const box = $('q') as HTMLTextAreaElement
-    app.askFromPhone(box.value)
+  $('convoPick').onchange = () => {
+    const id = ($('convoPick') as HTMLSelectElement).value
+    current = app.convos.find(c => c.id === id) ?? null
+    renderChat()
+  }
+  $('convoDel').onclick = () => {
+    if (current && confirm(`Delete "${current.title}"?`)) { const id = current.id; current = null; void app.removeConvo(id) }
+  }
+  $('send').onclick = async () => {
+    const box = $('msg') as HTMLTextAreaElement
+    const text = box.value.trim()
+    if (!text || current?.pending) return
     box.value = ''
+    const sending = app.send(current, text, 'phone')
+    // A new chat exists as soon as it is sent; keep showing it while ChatGPT answers.
+    if (!current) current = app.convos[0] ?? null
+    renderChat()
+    current = (await sending) ?? current
+    renderChat()
   }
   $('shopForm').onsubmit = e => {
     e.preventDefault()
@@ -114,11 +169,16 @@ export function mountPhonePage(app: App): void {
     void app.savePresets()
     app.draw()
   }
-  $('saveBrain').onclick = async () => {
-    const url = ($('url') as HTMLInputElement).value.trim()
+  ;($('model') as HTMLInputElement).value = app.ai.model
+  $('key').setAttribute('placeholder', app.ai.key ? 'Saved (type a new one to replace it)' : 'sk-...')
+  $('saveAi').onclick = async () => {
     const key = ($('key') as HTMLInputElement).value.trim()
-    await app.setBrain({ url, key: key || app.brain.settings.key })
+    const model = ($('model') as HTMLInputElement).value.trim() || app.ai.model
+    await app.setAi({ key: key || app.ai.key, model })
+    ;($('key') as HTMLInputElement).value = ''
+    $('key').setAttribute('placeholder', app.ai.key ? 'Saved (type a new one to replace it)' : 'sk-...')
     $('saved').textContent = 'Saved.'
+    renderChat()
   }
   render()
 }

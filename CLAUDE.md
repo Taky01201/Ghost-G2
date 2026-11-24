@@ -33,9 +33,10 @@ built on Even's **official Even Hub SDK**. Decided against reverse-engineering (
 Android hub: Even Hub works with his **iPhone**, firmware updates stay safe, Even's own features stay.
 Fully custom code only for something Even Hub can't do.
 
-Architecture: `app/` = thin Even Hub web app (screens + input) running in the Even app on the iPhone;
-`brain/` = Node server on his PC (OpenAI key, ChatGPT, local logs), reached over **Tailscale** (HTTPS
-via `tailscale serve`). AI is only called when he presses send. Data stays on his PC.
+Architecture: `app/` = Even Hub web app running in the Even app on the iPhone. Since 0.4.0 it calls
+**OpenAI directly from the phone** (key typed on the phone page, saved only there; `app.json` whitelists
+`https://api.openai.com`). Taki chose this: no PC / Tailscale for now. `brain/` (Node server for his PC
+over Tailscale) is kept for later but the app no longer uses it. AI is only called when he presses Send.
 
 ## Rules
 - Input goes through `app/src/input.ts` → actions (`up/down/select/back/hold/holdEnd`). Screens never
@@ -45,7 +46,7 @@ via `tailscale serve`). AI is only called when he presses send. Data stays on hi
 - Lists are drawn by us in the body text container (`▶` cursor) so selection survives updates; text
   updates use `textContainerUpgrade` (fast, flicker-free). Layout: head line (36 px) + body (8 lines of 27 px, wrapped narrower than the box so it never overflows).
 - Wrap/measure text with `@evenrealities/pretext` (`app/src/glyph.ts`), Even's real glyph widths.
-- Never put secrets in the repo. Keys live in `brain/.env` (gitignored) and the phone page.
+- Never put secrets in the repo. The OpenAI key lives only on the phone page (Even app storage).
 - Ask before adding dependencies.
 
 ## Even Hub facts (read from SDK 0.0.16 + docs, Nov 2026)
@@ -70,13 +71,23 @@ via `tailscale serve`). AI is only called when he presses send. Data stays on hi
 cd app && npm install && npx tsc --noEmit && npx vite build
 ```
 End-to-end in Even's simulator (Linux needs `apt-get install -y libwebkit2gtk-4.1-0` + xvfb):
-fake OpenAI on a local port → `OPENAI_BASE_URL=http://127.0.0.1:<port> GHOST_KEY=testkey node brain/server.mjs`
-→ `VITE_BRAIN_URL=http://127.0.0.1:8787 VITE_BRAIN_KEY=testkey npx vite` →
+fake OpenAI on a local port (must send CORS headers) → `VITE_OPENAI_URL=http://127.0.0.1:<port> VITE_OPENAI_KEY=testkey npx vite` →
 `xvfb-run -a node_modules/@evenrealities/sim-linux-x64/bin/evenhub-simulator http://127.0.0.1:5173 --automation-port 9898 --no-glow`.
 Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press|long_press_release"}`,
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.4.0 (2026-11-24): ChatGPT chats, asked by Taki: "if I talk with ChatGPT on the phone I can see the conversation
+any time on my glasses". The ChatGPT app's own history can't be read (no official API; the private web API + session
+cookie was offered and he declined it, also import/paste). So he chats with ChatGPT ON THE GHOST PHONE PAGE
+(`openai.ts`, Chat Completions, default model `gpt-5-mini`, editable): conversations in IndexedDB (`chats.ts`,
+'ghost-chats'), glasses: Home → ChatGPT → list newest first → conversation in pages with YOU / CHATGPT labels
+(Markdown stripped by `plainText`), opens at the newest message and follows new ones; tap on the last page =
+follow-up, long press = follow-up / newest / every page. A message sent from the phone opens on the lens only from
+home or the chat screens (never interrupts a document or typing). "Ask AI" and "Recent answers" were merged into it.
+Icon: `app/icon.png` (24x24 ghost, 2x2 blocks, #F4F4F4, validated). Tested: simulator (glasses) + Chromium (phone
+page) against a fake OpenAI (`VITE_OPENAI_URL` / `VITE_OPENAI_KEY`, testing only). NOT yet with a real key/on glasses.
+
 0.3.3 (2026-11-24): faster scrolling, asked by Taki: "Scroll 5 lines" option; quick swipes in a row (<700 ms,
 same direction) scroll 2x then 3x the step. Single slow swipes stay exact.
 
@@ -105,6 +116,12 @@ Keep it inside the Even app; no Tailscale/brain until he asks. His PC is only th
 
 0.1.0 (2026-11-17): menus, ask AI (presets + keyboard + follow-ups), recent answers, shopping list,
 status, phone page. Tested in the simulator with a fake ChatGPT; NOT yet on real glasses.
+
+## Installing without dev mode (private build)
+In `app`: `npm run pack` → `npx evenhub login` → first time
+`npx evenhub create ghost.ehpk --name "Ghost" --tagline "My reader for the G2" --icon icon.png`
+→ `npx evenhub testers add <his email>` → `npx evenhub promote <version> --to beta` → install from the Even app.
+Updates: bump the version in `app.json` + `package.json` + `VERSION` in app.ts, pack, `npx evenhub upload ghost.ehpk -m "..."`, promote.
 
 ## Next (agreed order)
 1. On real glasses: comfort, built-in features first week; then QR-sideload Ghost, test touchpad.
