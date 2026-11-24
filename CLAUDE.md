@@ -77,6 +77,10 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.3.2 (2026-11-24): reading mode switch, asked by Taki: long press in a document → READING menu:
+"Turn pages" / "Scroll 1 line" / "Scroll 3 lines" (setting `readMode`, remembered for all documents), then
+every page 1..N. Scrolling moves the non-capturing body text, so it stays clean (no firmware slide).
+
 0.3.1 (2026-11-24): Taki: "I swipe down and the whole text moves up a bit and then clicks to the next page".
 The firmware animates the text box that RECEIVES swipes. Fix: input goes to an empty full-screen text box
 (`touch`, z 1, isEventCapture 1); head and body never capture input (z 2/3), so they never move.

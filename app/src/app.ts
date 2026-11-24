@@ -8,7 +8,7 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.3.1'
+export const VERSION = '0.3.2'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -204,23 +204,56 @@ export class App {
       if (!cache) { const l = layout(doc, wrapBody); cache = { ...l, pages: paginate(l.lines, BODY_LINES, l.heads.map(h => h.line)) } }
       return cache
     }
+    // Reading mode, chosen with a long press: turn pages, or scroll 1 / 3 lines per swipe.
+    // Either way the text box never receives swipes, so the glasses never slide it themselves.
+    type Mode = 'page' | 'scroll1' | 'scroll3'
+    const mode = (): Mode => {
+      const m = this.settings.readMode
+      return m === 'scroll1' || m === 'scroll3' ? m : 'page'
+    }
     let page = pageOf(get().pages, doc.top)
+    let top = Math.max(0, doc.top) // first line shown when scrolling
+    const savePlace = () => {
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
+    }
     const show = (n: number) => {
       const { pages } = get()
       page = Math.min(Math.max(0, n), pages.length - 1)
-      doc.top = pages[page]
-      clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
+      top = pages[page]
+      doc.top = top
+      savePlace()
       this.draw()
     }
-    /** Long press: every page from 1 to the last, with its first words. Starts at the current page. */
+    const scrollTo = (line: number) => {
+      const { lines, pages } = get()
+      top = Math.min(Math.max(0, line), Math.max(0, lines.length - BODY_LINES))
+      page = pageOf(pages, top)
+      doc.top = top
+      savePlace()
+      this.draw()
+    }
+    const setMode = (m: Mode) => {
+      this.settings.readMode = m
+      void this.saveSettings()
+      this.popTo(reader)
+      if (m === 'page') show(pageOf(get().pages, top))
+      else scrollTo(top)
+    }
+    /** Long press: reading mode on top, then every page from 1 to the last with its first words. */
     const contents = () => {
       const { lines, pages } = get()
-      const list = this.menu('GO TO PAGE', () => pages.map((from, i) => {
-        const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
-        return { label: `${i + 1}   ${first}`, act: () => { this.popTo(reader); show(i) } }
-      }), () => `${pages.length} pages`)
-      list.sel = page
+      const mark = (m: Mode) => (mode() === m ? '● ' : '○ ')
+      const list = this.menu('READING', () => [
+        { label: mark('page') + 'Turn pages', act: () => setMode('page') },
+        { label: mark('scroll1') + 'Scroll 1 line', act: () => setMode('scroll1') },
+        { label: mark('scroll3') + 'Scroll 3 lines', act: () => setMode('scroll3') },
+        ...pages.map((from, i) => {
+          const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
+          return { label: `${i + 1}   ${first}`, act: () => { this.popTo(reader); if (mode() === 'page') show(i); else scrollTo(from) } }
+        }),
+      ], () => `${pages.length} pages`)
+      list.sel = 3 + page
       this.push(list)
     }
     const reader: Screen & { docId: string } = {
@@ -228,15 +261,22 @@ export class App {
       render: () => {
         const { lines, pages } = get()
         page = Math.min(Math.max(0, page), pages.length - 1)
-        return {
-          head: headLine(fit(doc.name, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`),
-          body: pageText(lines, pages, page),
-        }
+        const body = mode() === 'page'
+          ? pageText(lines, pages, page)
+          : lines.slice(top, top + BODY_LINES).join('\n').replace(/\n+$/, '')
+        return { head: headLine(fit(doc.name, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`), body }
       },
       on: a => {
-        if (a === 'down' || a === 'select') { if (page < get().pages.length - 1) show(page + 1) }
-        else if (a === 'up') { if (page > 0) show(page - 1) }
-        else if (a === 'back') this.pop()
+        if (a === 'back') { this.pop(); return }
+        const m = mode()
+        if (m === 'page') {
+          if (a === 'down' || a === 'select') { if (page < get().pages.length - 1) show(page + 1) }
+          else if (a === 'up') { if (page > 0) show(page - 1) }
+        } else {
+          const step = m === 'scroll1' ? 1 : 3
+          if (a === 'down' || a === 'select') scrollTo(top + step)
+          else if (a === 'up') scrollTo(top - step)
+        }
       },
       hold: contents,
     }
