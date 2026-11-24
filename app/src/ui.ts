@@ -61,12 +61,17 @@ export class Ui {
   }
 
   /** Draw a screen. Unchanged parts are not sent again. Writes are serialized (no races on fast taps). */
-  draw(head: string, body: string): Promise<unknown> {
+  draw(head: string, body: string, resetScroll = false): Promise<unknown> {
     this.queue = this.queue.then(async () => {
       if (!(await this.ready)) return
       if (head !== this.last.head) {
         await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...HEAD, content: head || ' ' }))
         this.last.head = head
+      }
+      if (resetScroll && body !== this.last.body) {
+        // The glasses keep their own scroll position inside a text box. Emptying the box first
+        // puts it back at the top, so new long text starts at its first line.
+        await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: ' ' }))
       }
       if (body !== this.last.body) {
         await this.bridge.textContainerUpgrade(new TextContainerUpgrade({ ...BODY, content: body || ' ' }))

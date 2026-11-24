@@ -19,6 +19,20 @@ export function mountPhonePage(app: App): void {
     </section>
 
     <section>
+      <h2>Scrolling</h2>
+      <label>How the text moves
+        <select id="scrollMode">
+          <option value="lines">Step by step: each swipe moves the text (recommended)</option>
+          <option value="smooth">Smooth: the glasses scroll, the next part loads at the end (test)</option>
+        </select>
+      </label>
+      <label id="stepWrap">Each swipe moves
+        <select id="step"><option value="1">1 line</option><option value="3">3 lines</option><option value="8">a whole screen</option></select>
+      </label>
+      <p class="hint">Changes apply the next time you open a document.</p>
+    </section>
+
+    <section>
       <h2>Ask from the phone</h2>
       <textarea id="q" rows="3" placeholder="Type a question; the answer appears on the glasses"></textarea>
       <button id="ask">Ask</button>
@@ -41,9 +55,6 @@ export function mountPhonePage(app: App): void {
       <h2>Brain on your PC</h2>
       <label>Address <input id="url" placeholder="https://your-pc.your-tailnet.ts.net" autocomplete="off"></label>
       <label>Access key <input id="key" type="password" placeholder="The GHOST_KEY from the brain's .env" autocomplete="off"></label>
-      <label>Lines per swipe
-        <select id="step"><option value="1">1</option><option value="3">3</option><option value="9">a whole page</option></select>
-      </label>
       <button id="saveBrain">Save</button>
       <p id="saved" class="hint"></p>
     </section>`
@@ -81,9 +92,23 @@ export function mountPhonePage(app: App): void {
     if (!app.shop.length) ul.innerHTML = '<li class="hint">Nothing on the list yet.</li>'
     ;($('presets') as HTMLTextAreaElement).value = app.presets.join('\n')
     ;($('url') as HTMLInputElement).value = app.brain.settings.url
-    ;($('step') as HTMLSelectElement).value = String(app.settings.step)
   }
   app.onChange = render
+
+  const modeSel = $('scrollMode') as HTMLSelectElement
+  const stepSel = $('step') as HTMLSelectElement
+  const showStep = () => { $('stepWrap').hidden = modeSel.value !== 'lines' }
+  modeSel.value = app.settings.scroll
+  stepSel.value = String(app.settings.step)
+  showStep()
+  const saveScroll = () => {
+    app.settings.scroll = modeSel.value === 'lines' ? 'lines' : 'smooth'
+    app.settings.step = Number(stepSel.value) || 1
+    showStep()
+    void app.saveSettings()
+  }
+  modeSel.onchange = saveScroll
+  stepSel.onchange = saveScroll
 
   $('docFile').onchange = async e => {
     const input = e.target as HTMLInputElement
@@ -121,8 +146,6 @@ export function mountPhonePage(app: App): void {
     const url = ($('url') as HTMLInputElement).value.trim()
     const key = ($('key') as HTMLInputElement).value.trim()
     await app.setBrain({ url, key: key || app.brain.settings.key })
-    app.settings.step = Number(($('step') as HTMLSelectElement).value) || 3
-    await app.saveSettings()
     $('saved').textContent = 'Saved.'
   }
   render()

@@ -11,7 +11,7 @@ import { docStore, layout, parseMarkdown, type Doc } from './docs'
 export const VERSION = '0.2.0'
 
 interface Screen {
-  render(): { head: string; body: string }
+  render(): { head: string; body: string; resetScroll?: boolean }
   on(action: Action): void
   /** Optional: own long-press behaviour (otherwise the quick bar opens). */
   hold?(): void
@@ -19,7 +19,7 @@ interface Screen {
 
 export interface ShopItem { text: string; done: boolean }
 export interface Chat { q: string; a: string; at: number }
-export interface Settings { step: number }
+export interface Settings { step: number; scroll: 'smooth' | 'lines' }
 
 const clock = () => {
   const d = new Date()
@@ -31,7 +31,7 @@ export class App {
   brain: Brain
   shop: ShopItem[] = []
   chats: Chat[] = []
-  settings: Settings = { step: 3 }
+  settings: Settings = { step: 1, scroll: 'lines' }
   presets: string[] = [
     'Give me one useful idea for today.',
     'What should I check before my trading session?',
@@ -66,8 +66,8 @@ export class App {
   draw(): void {
     const s = this.stack[this.stack.length - 1]
     if (!s) return // not started yet
-    const { head, body } = s.render()
-    void this.ui.draw(head, body)
+    const { head, body, resetScroll } = s.render()
+    void this.ui.draw(head, body, resetScroll)
   }
   push(s: Screen): void { this.stack.push(s); this.draw() }
   pop(): void {
@@ -178,6 +178,13 @@ export class App {
       : [{ label: '(nothing yet)', act: () => {} }])
   }
 
+  /** The scrolling style chosen on the phone page. */
+  scroller(lines: () => string[], start = 0): TextScroll {
+    return this.settings.scroll === 'lines'
+      ? new LineStepper(lines, start, () => this.settings.step)
+      : new Scroller(lines, start)
+  }
+
   docsScreen(): Screen {
     return this.menu('DOCUMENTS', () => this.docs.length
       ? this.docs.map(d => ({ label: d.name, act: () => this.push(this.readerScreen(d)) }))
@@ -190,26 +197,25 @@ export class App {
     let cache: ReturnType<typeof layout> | null = null
     let saveTimer: ReturnType<typeof setTimeout> | undefined
     const get = () => (cache ??= layout(doc, wrapBody))
-    const max = () => Math.max(0, get().lines.length - BODY_LINES)
+    const scroll = this.scroller(() => get().lines, doc.top)
     const savePlace = () => {
+      doc.top = scroll.start
       clearTimeout(saveTimer)
       saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
     }
-    const goTo = (line: number) => { doc.top = Math.min(Math.max(0, line), max()); savePlace(); this.draw() }
+    const goTo = (line: number) => { scroll.jump(line); savePlace(); this.draw() }
     const reader: Screen & { docId: string } = {
       docId: doc.id,
       render: () => {
         const { lines } = get()
-        doc.top = Math.min(Math.max(0, doc.top), max())
-        const pct = lines.length > BODY_LINES ? Math.round(((doc.top + BODY_LINES) / lines.length) * 100) + '%' : ''
-        return {
-          head: headLine(fit(doc.name, INNER_W - 130), `${pct}  ${clock()}`),
-          body: lines.slice(doc.top, doc.top + BODY_LINES).join('\n'),
-        }
+        const body = scroll.text()
+        const pct = lines.length > SCREEN_LINES ? Math.round((scroll.start / lines.length) * 100) + '%' : ''
+        return { head: headLine(fit(doc.name, INNER_W - 130), `${pct}  ${clock()}`), body, resetScroll: scroll.resetScroll }
       },
       on: a => {
-        if (a === 'down') goTo(doc.top + this.settings.step)
-        else if (a === 'up') goTo(doc.top - this.settings.step)
+        // The glasses scroll the text themselves; we only hear a swipe at the top or bottom end.
+        if (a === 'down') { if (scroll.down()) { savePlace(); this.draw() } }
+        else if (a === 'up') { if (scroll.up()) { savePlace(); this.draw() } }
         else if (a === 'back') this.pop()
         else if (a === 'select') {
           const { lines, heads } = get()
@@ -263,7 +269,6 @@ export class App {
           'AI model:  ' + (model || '-'),
           'Address:  ' + fit(this.brain.settings.url, INNER_W - 90),
           'Last input:  ' + (this.lastSource === 'ring' ? 'R1 ring' : this.lastSource === 'glasses' ? 'glasses touchpad' : '-'),
-          'Lines per swipe:  ' + this.settings.step,
           'Version:  ' + VERSION,
           '',
           'tap: check again   double tap: back',
@@ -278,9 +283,9 @@ export class App {
     let answer = ready ?? ''
     let state: 'loading' | 'error' | 'done' = ready !== undefined ? 'done' : 'loading'
     let error = ''
-    let top = 0
     let lines: string[] = []
-    const relayout = () => { lines = wrapBody(state === 'done' ? answer : state === 'error' ? `${error}\n\ntap: try again   double tap: back` : 'Thinking...') }
+    const scroll = this.scroller(() => lines)
+    const relayout = () => { scroll.jump(0); lines = wrapBody(state === 'done' ? answer : state === 'error' ? `${error}\n\ntap: try again   double tap: back` : 'Thinking...') }
     const run = async () => {
       state = 'loading'; relayout(); this.draw()
       try {
@@ -289,20 +294,19 @@ export class App {
         this.chats.unshift({ q: question, a: answer, at: Date.now() })
         void this.saveChats()
       } catch (e) { error = (e as Error).message; state = 'error' }
-      top = 0; relayout(); this.draw()
+      relayout(); this.draw()
     }
     relayout()
     if (state === 'loading') void run()
     return {
       render: () => {
-        const max = Math.max(0, lines.length - BODY_LINES)
-        top = Math.min(Math.max(0, top), max)
-        const pos = lines.length > BODY_LINES ? `${Math.min(lines.length, top + BODY_LINES)}/${lines.length}` : ''
-        return { head: headLine(fit('AI · ' + question, INNER_W - 120), pos), body: lines.slice(top, top + BODY_LINES).join('\n') }
+        const body = scroll.text()
+        const pos = lines.length > SCREEN_LINES ? Math.round((scroll.start / lines.length) * 100) + '%' : ''
+        return { head: headLine(fit('AI · ' + question, INNER_W - 120), pos), body, resetScroll: scroll.resetScroll }
       },
       on: a => {
-        if (a === 'down') { top += this.settings.step; this.draw() }
-        else if (a === 'up') { top -= this.settings.step; this.draw() }
+        if (a === 'down') { if (scroll.down()) this.draw() }
+        else if (a === 'up') { if (scroll.up()) this.draw() }
         else if (a === 'back') this.pop()
         else if (a === 'select') {
           if (state === 'error') void run()
@@ -370,6 +374,86 @@ export class App {
   }
 }
 
+// ---------- long text: let the glasses scroll it ----------
+// When a text box holds more than fits on screen, the G2 firmware scrolls it smoothly by itself,
+// one line per swipe, and only tells the app when a swipe hits the top or bottom end.
+// So we give it a window of several screens and move that window only at the ends.
+const SCREEN_LINES = 8          // a screen shows 9 lines; moving back by 8 keeps one line of overlap
+const MAX_BYTES = 950           // a text box takes at most ~1000 bytes (UTF-8)
+const utf8 = new TextEncoder()
+
+export interface TextScroll {
+  start: number
+  /** true when the glasses scroll the text box themselves (reset their position on new text) */
+  readonly resetScroll: boolean
+  text(): string
+  down(): boolean
+  up(): boolean
+  jump(line: number): void
+}
+
+export class Scroller implements TextScroll {
+  readonly resetScroll = true
+  end = 0
+  constructor(private lines: () => string[], public start = 0) {}
+
+  /** The window shown now: as many whole lines from `start` as fit in one text box. */
+  text(): string {
+    const all = this.lines()
+    this.start = Math.min(Math.max(0, this.start), Math.max(0, all.length - 1))
+    let bytes = 0
+    let end = this.start
+    while (end < all.length) {
+      const b = utf8.encode(all[end]).length + 1
+      if (bytes + b > MAX_BYTES && end > this.start) break
+      bytes += b
+      end++
+    }
+    this.end = end
+    return all.slice(this.start, end).join('\n')
+  }
+
+  /** Swiped past the bottom of the window: continue with the next window (one line overlap). */
+  down(): boolean {
+    if (this.end >= this.lines().length) return false
+    this.start = Math.max(this.start + 1, this.end - 1)
+    return true
+  }
+
+  /** Swiped past the top of the window: show the screen just above it. */
+  up(): boolean {
+    if (this.start <= 0) return false
+    this.start = Math.max(0, this.start - SCREEN_LINES)
+    return true
+  }
+
+  jump(line: number): void { this.start = Math.max(0, line) }
+}
+
+/** Ghost moves the text itself: never more than fits, so the glasses never scroll it. */
+export class LineStepper implements TextScroll {
+  readonly resetScroll = false
+  constructor(private lines: () => string[], public start: number, private step: () => number) {}
+  private max(): number { return Math.max(0, this.lines().length - BODY_LINES) }
+  text(): string {
+    this.start = Math.min(Math.max(0, this.start), this.max())
+    return this.lines().slice(this.start, this.start + BODY_LINES).join('\n')
+  }
+  down(): boolean {
+    const next = Math.min(this.max(), this.start + this.step())
+    if (next === this.start) return false
+    this.start = next
+    return true
+  }
+  up(): boolean {
+    const next = Math.max(0, this.start - this.step())
+    if (next === this.start) return false
+    this.start = next
+    return true
+  }
+  jump(line: number): void { this.start = Math.max(0, line) }
+}
+
 // ---------- sample document (first start only) ----------
 function sampleDoc(): Doc {
   const md = `# How to read on Ghost
@@ -378,8 +462,8 @@ This is a sample document, so you can try the reader right away. Add your own fi
 
 ## Moving around
 
-- Swipe down on the glasses touchpad to scroll forward.
-- Swipe up to scroll back.
+- Swipe forward/down on the glasses touchpad to scroll; the glasses scroll smoothly by themselves.
+- Keep swiping at the end of a part and the next part loads.
 - Tap to open the contents: jump to a heading, to 25, 50 or 75 percent, or to the end.
 - Double tap to go back to your documents.
 
@@ -389,9 +473,7 @@ Ghost remembers where you stopped in every document.
 
 PDF, plain text (.txt) and Markdown (.md). The text is read on your phone and stays there. In a PDF, every page is listed in the contents. Nothing is uploaded.
 
-## Lines per swipe
-
-On the phone page, under settings, choose how far one swipe scrolls: 1 line, 3 lines or a whole page.`
+`
   const blocks = parseMarkdown(md)
   return { id: 'sample', name: 'How to read on Ghost', blocks, added: 0, top: 0, chars: md.length }
 }
