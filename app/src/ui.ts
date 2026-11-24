@@ -18,8 +18,11 @@ export const W = 576
 export const H = 288
 const PAD = 4
 const HEAD_H = 36 // one 27 px line + padding; any less and the firmware draws a scroll bar
-export const INNER_W = W - 2 * PAD - 4
-export const BODY_LINES = Math.floor((H - HEAD_H - 2 * PAD) / LINE_H) // 9
+// Safety margins. If the body text is even one line longer than the box, the firmware starts
+// scrolling it by itself and fights our own scrolling (jumpy, missed swipes on real glasses).
+// So we wrap a bit narrower than the box and show one line less than would fit.
+export const INNER_W = W - 2 * PAD - 28
+export const BODY_LINES = Math.floor((H - HEAD_H - 2 * PAD) / LINE_H) - 1 // 8
 
 const HEAD = { containerID: 1, containerName: 'head' }
 const BODY = { containerID: 2, containerName: 'body' }
