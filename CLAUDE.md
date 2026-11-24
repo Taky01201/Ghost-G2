@@ -78,10 +78,15 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.1 (2026-11-24): Taki: "every setting should stay where it is when I set it; text by default: tiny". Settings no longer
+change each other. Scroll + a small size: Scroll READS in Normal (the glasses only scroll their own font; `shownSize`),
+the chosen size stays and is used by Pages; Settings shows a note line then. Default text size Tiny, and a one-time reset
+to Tiny (`tinyDefault` flag) because older versions had forced Normal. Verified in the simulator.
+
 0.8.0 (2026-11-24): Taki: settings out of the long press ("put a setting under Documents / ChatGPT / Shopping list /
 Status"), Ghost-driven scroll was "like 1 fps" (every line = one Bluetooth text update, ~1 s each on his glasses), and
 "only the ones which have the marker". Now:
-- Home → Settings: Pages / Scroll, Text: Normal / Medium / Small / Tiny (Scroll forces Normal, a small size forces Pages).
+- Home → Settings: Pages / Scroll, Text: Normal / Medium / Small / Tiny (0.8.1: independent, see above).
 - Scroll = the GLASSES' OWN scrolling (smooth): `Ui` 'scroll' mode = head + body with isEventCapture 1 (no touch box);
   the firmware scrolls the body and only sends SCROLL_BOTTOM/TOP past an end → Ghost loads the next/previous part
   (keeps 2 lines of context). This is the one place where a text box captures input, on purpose.

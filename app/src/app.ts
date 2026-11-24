@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.0'
+export const VERSION = '0.8.1'
 
 interface Screen {
   render(): { head: string; body: Body }
@@ -52,6 +52,7 @@ export class App {
     this.ai = { ...DEFAULT_AI, ...(await this.store.get('ai', {} as Partial<AiSettings>)) }
     try { this.convos = await chatStore.all() } catch (e) { console.error('Ghost: chats unavailable', e) }
     this.settings = { ...this.settings, ...(await this.store.get('settings', {} as Partial<Settings>)) }
+    if (this.settings.tinyDefault !== 1) { this.settings.textSize = 'tiny'; this.settings.tinyDefault = 1; void this.saveSettings() }
     this.presets = await this.store.get('presets', this.presets)
     try { this.docs = await docStore.all() } catch (e) { console.error('Ghost: documents unavailable', e) }
     if (!this.docs.length && !(await this.store.get('sampleShown', false))) {
@@ -320,7 +321,7 @@ export class App {
     atEnd?: () => void
     extra?: (close: () => void) => Array<{ label: string; act: () => void }>
   }): TextView {
-    const size = () => textSize(this.settings)
+    const size = () => shownSize(this.settings)
     const mode = () => readMode(this.settings)
     let cache: { key: string; size: TextSize; b: Built } | null = null
     let top = 0 // first line shown (page start, or start of the scroll part)
@@ -420,11 +421,9 @@ export class App {
   /** Settings (home menu): how documents and chats read. Tap an option to choose it. */
   settingsScreen(): Screen {
     const dot = (on: boolean) => (on ? '● ' : '○ ')
+    // Each setting stays exactly as you set it; neither changes the other.
     const set = (k: 'readMode' | 'textSize', v: string) => {
       this.settings[k] = v
-      // the glasses can only scroll their own text: Scroll means Normal size, a small size means Pages
-      if (k === 'readMode' && v === 'scroll') this.settings.textSize = 'normal'
-      if (k === 'textSize' && v !== 'normal') this.settings.readMode = 'page'
       void this.saveSettings()
       this.draw()
     }
@@ -432,6 +431,9 @@ export class App {
       { label: dot(readMode(this.settings) === 'page') + 'Pages', act: () => set('readMode', 'page') },
       { label: dot(readMode(this.settings) === 'scroll') + 'Scroll', act: () => set('readMode', 'scroll') },
       ...TEXT_SIZES.map(t => ({ label: dot(textSize(this.settings) === t.id) + 'Text: ' + t.label, act: () => set('textSize', t.id) })),
+      ...(readMode(this.settings) === 'scroll' && textSize(this.settings) !== 'normal'
+        ? [{ label: '(Scroll shows Normal text; Pages uses yours)', act: () => {} }]
+        : []),
     ])
   }
 
@@ -574,10 +576,15 @@ const bytes = (t: string) => enc.encode(t).length + 1 // + the line break
 
 export function readMode(s: Settings): 'page' | 'scroll' {
   // 'flow' and 'scroll1/3/5' were the older Ghost-driven scroll modes
-  return !s.readMode || s.readMode === 'page' || textSize(s) !== 'normal' ? 'page' : 'scroll'
+  return !s.readMode || s.readMode === 'page' ? 'page' : 'scroll'
 }
+/** The text size you chose (default Tiny). */
 export function textSize(s: Settings): TextSize {
-  return TEXT_SIZES.some(t => t.id === s.textSize) ? (s.textSize as TextSize) : 'normal'
+  return TEXT_SIZES.some(t => t.id === s.textSize) ? (s.textSize as TextSize) : 'tiny'
+}
+/** The size actually used: the glasses can only scroll their own font, so Scroll reads in Normal. */
+function shownSize(s: Settings): TextSize {
+  return readMode(s) === 'scroll' ? 'normal' : textSize(s)
 }
 export interface Built {
   lines: string[]
