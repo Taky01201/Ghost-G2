@@ -1,7 +1,7 @@
 {
   "name": "ghost-g2-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
-    "@evenrealities/pretext": "^0.1.4"
+    "@evenrealities/pretext": "^0.1.4",
+    "pdfjs-dist": "4.10.38"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "^0.2.0",

@@ -16,8 +16,12 @@ G2 glasses ──Bluetooth── iPhone: Even app ─ Ghost (web view, screens o
 - `brain/`: one Node file that runs on your PC. Holds the OpenAI key, calls ChatGPT, logs every
   question and answer to `brain/data/` on your PC.
 
-## What works now (0.1.0)
+## What works now (0.2.0)
 
+- **Documents**: add .pdf, .txt and .md files on the phone page; read them on the glasses. Swipe to
+  scroll, tap for contents (headings, every PDF page, 25/50/75%, end), double tap to go back. Your
+  place is remembered. Works without the PC: the text is read on the phone and stays there.
+  PDFs need real text (scanned pages are pictures and have none).
 - Home menu, quick bar (long press anywhere), back (double tap), exit confirmation on the home screen.
 - **Ask AI**: ready-made questions, or type with the touchpad/ring keyboard (letter groups +
   word suggestions). Answers scroll line by line; tap for a follow-up question.

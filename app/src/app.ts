@@ -6,8 +6,9 @@ import { BODY_LINES, INNER_W, Ui, headLine, listBody, wrapBody } from './ui'
 import { Brain, type BrainSettings, type Turn } from './brain'
 import { Store } from './store'
 import { fit, tail } from './glyph'
+import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -36,6 +37,7 @@ export class App {
     'What should I check before my trading session?',
     'Explain your last answer more simply.',
   ]
+  docs: Doc[] = []
   lastSource: Source = 'unknown'
   /** Called when something the phone page shows has changed. */
   onChange: () => void = () => {}
@@ -49,6 +51,11 @@ export class App {
     this.chats = await this.store.get('chats', [] as Chat[])
     this.settings = { ...this.settings, ...(await this.store.get('settings', {} as Partial<Settings>)) }
     this.presets = await this.store.get('presets', this.presets)
+    try { this.docs = await docStore.all() } catch (e) { console.error('Ghost: documents unavailable', e) }
+    if (!this.docs.length && !(await this.store.get('sampleShown', false))) {
+      await this.addDoc(sampleDoc())
+      await this.store.set('sampleShown', true)
+    }
     this.stack = [this.homeScreen()]
     this.draw()
     setInterval(() => this.draw(), 30_000) // keep the clock fresh
@@ -58,6 +65,7 @@ export class App {
   // ---------- navigation ----------
   draw(): void {
     const s = this.stack[this.stack.length - 1]
+    if (!s) return // not started yet
     const { head, body } = s.render()
     void this.ui.draw(head, body)
   }
@@ -71,6 +79,7 @@ export class App {
   handle(action: Action, source: Source): void {
     if (source !== 'unknown') this.lastSource = source
     const s = this.stack[this.stack.length - 1]
+    if (!s) return
     if (action === 'holdEnd') return
     if (action === 'hold') { if (s.hold) s.hold(); else this.push(this.quickBar()); return }
     s.on(action)
@@ -88,6 +97,22 @@ export class App {
     if (!t) return
     this.shop.push({ text: t, done: false })
     void this.saveShop()
+    this.draw()
+  }
+
+  async addDoc(doc: Doc): Promise<void> {
+    this.docs = [doc, ...this.docs.filter(d => d.id !== doc.id)]
+    try { await docStore.put(doc) } catch (e) { console.error('Ghost: could not save document', e) }
+    this.onChange()
+    this.draw()
+  }
+
+  async removeDoc(id: string): Promise<void> {
+    this.docs = this.docs.filter(d => d.id !== id)
+    try { await docStore.remove(id) } catch { /* already gone */ }
+    // leave a reader of the removed document
+    this.stack = this.stack.filter(s => (s as { docId?: string }).docId !== id)
+    this.onChange()
     this.draw()
   }
 
@@ -123,6 +148,7 @@ export class App {
 
   homeScreen(): Screen {
     return this.menu('GHOST', () => [
+      { label: 'Documents', act: () => this.push(this.docsScreen()) },
       { label: 'Ask AI', act: () => this.push(this.askScreen()) },
       { label: 'Shopping list', act: () => this.push(this.shopScreen()) },
       { label: 'Recent answers', act: () => this.push(this.chatsScreen()) },
@@ -150,6 +176,55 @@ export class App {
     return this.menu('RECENT ANSWERS', () => this.chats.length
       ? this.chats.map(c => ({ label: c.q, act: () => this.push(this.answerScreen(c.q, [], c.a)) }))
       : [{ label: '(nothing yet)', act: () => {} }])
+  }
+
+  docsScreen(): Screen {
+    return this.menu('DOCUMENTS', () => this.docs.length
+      ? this.docs.map(d => ({ label: d.name, act: () => this.push(this.readerScreen(d)) }))
+      : [{ label: '(add .pdf, .txt or .md files on your phone)', act: () => {} }],
+      () => `${this.docs.length}  ${clock()}`)
+  }
+
+  /** Read a document: swipe to scroll, tap for contents, double tap to go back. Remembers the place. */
+  readerScreen(doc: Doc): Screen & { docId: string } {
+    let cache: ReturnType<typeof layout> | null = null
+    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    const get = () => (cache ??= layout(doc, wrapBody))
+    const max = () => Math.max(0, get().lines.length - BODY_LINES)
+    const savePlace = () => {
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
+    }
+    const goTo = (line: number) => { doc.top = Math.min(Math.max(0, line), max()); savePlace(); this.draw() }
+    const reader: Screen & { docId: string } = {
+      docId: doc.id,
+      render: () => {
+        const { lines } = get()
+        doc.top = Math.min(Math.max(0, doc.top), max())
+        const pct = lines.length > BODY_LINES ? Math.round(((doc.top + BODY_LINES) / lines.length) * 100) + '%' : ''
+        return {
+          head: headLine(fit(doc.name, INNER_W - 130), `${pct}  ${clock()}`),
+          body: lines.slice(doc.top, doc.top + BODY_LINES).join('\n'),
+        }
+      },
+      on: a => {
+        if (a === 'down') goTo(doc.top + this.settings.step)
+        else if (a === 'up') goTo(doc.top - this.settings.step)
+        else if (a === 'back') this.pop()
+        else if (a === 'select') {
+          const { lines, heads } = get()
+          const jump = (line: number) => { this.pop(); goTo(line) }
+          this.push(this.menu('CONTENTS', () => [
+            { label: 'Back to the top', act: () => jump(0) },
+            ...heads.map(h => ({ label: '  '.repeat(h.h - 1) + h.t, act: () => jump(h.line) })),
+            ...[25, 50, 75].map(p => ({ label: `Go to ${p}%`, act: () => jump(Math.round(lines.length * p / 100)) })),
+            { label: 'Go to the end', act: () => jump(lines.length) },
+            { label: 'Keep reading', act: () => this.pop() },
+          ]))
+        }
+      },
+    }
+    return reader
   }
 
   shopScreen(): Screen {
@@ -293,6 +368,32 @@ export class App {
     }
     return screen
   }
+}
+
+// ---------- sample document (first start only) ----------
+function sampleDoc(): Doc {
+  const md = `# How to read on Ghost
+
+This is a sample document, so you can try the reader right away. Add your own files on the Ghost page in the Even app on your phone.
+
+## Moving around
+
+- Swipe down on the glasses touchpad to scroll forward.
+- Swipe up to scroll back.
+- Tap to open the contents: jump to a heading, to 25, 50 or 75 percent, or to the end.
+- Double tap to go back to your documents.
+
+Ghost remembers where you stopped in every document.
+
+## Files you can add
+
+PDF, plain text (.txt) and Markdown (.md). The text is read on your phone and stays there. In a PDF, every page is listed in the contents. Nothing is uploaded.
+
+## Lines per swipe
+
+On the phone page, under settings, choose how far one swipe scrolls: 1 line, 3 lines or a whole page.`
+  const blocks = parseMarkdown(md)
+  return { id: 'sample', name: 'How to read on Ghost', blocks, added: 0, top: 0, chars: md.length }
 }
 
 // ---------- typing helpers ----------

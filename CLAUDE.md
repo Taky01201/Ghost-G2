@@ -52,6 +52,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.2.0 (2026-11-24): Documents reader: .pdf (pdfjs-dist 4.10.38, approved by Taki, lazy-loaded), .txt, .md
+picked on the phone page → IndexedDB → read on glasses with contents (headings, PDF pages, %), place
+remembered. Needs no PC. PDF parsing tested in WebKit (simulator); reader UI tested in the simulator.
+Glasses arrived 2026-11-24, no ring yet. Taki is unsure what to use them for; wants a simple reader first.
+Keep it inside the Even app; no Tailscale/brain until he asks. His PC is only the workshop.
+
 0.1.0 (2026-11-17): menus, ask AI (presets + keyboard + follow-ups), recent answers, shopping list,
 status, phone page. Tested in the simulator with a fake ChatGPT; NOT yet on real glasses.
 
