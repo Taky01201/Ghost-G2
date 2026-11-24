@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail } from './glyph'
 import { docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.5.0'
+export const VERSION = '0.6.0'
 
 interface Screen {
   render(): { head: string; body: string }
@@ -65,11 +65,11 @@ export class App {
   }
 
   // ---------- navigation ----------
-  draw(): void {
+  draw(): Promise<unknown> {
     const s = this.stack[this.stack.length - 1]
-    if (!s) return // not started yet
+    if (!s) return Promise.resolve() // not started yet
     const { head, body } = s.render()
-    void this.ui.draw(head, body)
+    return this.ui.draw(head, body)
   }
   push(s: Screen): void { this.stack.push(s); this.draw() }
   pop(): void {
@@ -250,13 +250,13 @@ export class App {
   }
 
   /**
-   * One conversation, page by page, like a document. YOU / CHATGPT above each message.
+   * One conversation, YOU / CHATGPT above each message, as pages or flowing (long press switches).
    * It opens at the newest message and follows new ones while it is open.
-   *   swipe down or tap = next page   swipe up = previous page   double tap = back
-   *   tap on the last page = ask a follow-up   long press = follow-up, newest, every page
+   * At the end, tap = ask a follow-up (or try again after an error).
    */
   convoScreen(c: Convo): Screen {
     let built = { key: '', lines: [] as string[], pages: [0], newest: 0 }
+    let view: TextView | undefined
     const get = () => {
       const key = `${c.turns.length}|${c.pending ? 1 : 0}|${c.error || ''}`
       if (key === built.key) return built
@@ -270,7 +270,7 @@ export class App {
         lines.push(...wrapBody(text))
       }
       c.turns.forEach((t, i) => {
-        // The newest page starts at ChatGPT's newest answer, or at your question while it thinks.
+        // Newest = ChatGPT's newest answer, or your question while it thinks.
         if (i === c.turns.length - 1) newest = lines.length + (lines.length ? 1 : 0)
         const n = turnImages(t).length
         const you = n ? `YOU  (${n} photo${n > 1 ? 's' : ''})` : 'YOU'
@@ -278,48 +278,117 @@ export class App {
       })
       if (c.pending) block('CHATGPT', 'Thinking...')
       if (c.error) block('NO ANSWER', `${c.error}\n\ntap: try again`)
-      const pages = paginate(lines, BODY_LINES, heads)
-      built = { key, lines, pages, newest: pageOf(pages, newest) }
-      page = built.newest // something new arrived: show it
+      built = { key, lines, pages: paginate(lines, BODY_LINES, heads), newest }
+      if (view) { view.flow.stop(); view.flow.top = newest } // something new arrived: show it
       return built
     }
-    let page = 0
-    get()
-    const last = () => get().pages.length - 1
     const followUp = () => this.push(this.keyboard('Follow-up', '', q => { this.pop(); void this.send(c, q, 'glasses') }))
-    const screen: Screen = {
-      kind: 'convo',
-      convoId: c.id,
+    view = this.textView({
+      title: () => c.title,
+      menuTitle: 'CHAT',
+      get,
+      top: get().newest,
+      atEnd: () => { if (c.error) this.retry(c); else if (!c.pending) followUp() },
+      extra: close => [
+        { label: 'Ask a follow-up', act: () => { close(); followUp() } },
+        { label: 'Newest message', act: () => { close(); view!.jump(get().newest) } },
+      ],
+    })
+    return Object.assign(view, { kind: 'convo' as const, convoId: c.id })
+  }
+
+  /**
+   * Long text on the lens: a document or a chat. Two ways to read, switched with a long press
+   * (remembered for both): PAGES, or SCROLL, which flows line by line like a phone.
+   *   Pages:  swipe down / tap = next page, swipe up = previous page
+   *   Scroll: a swipe glides (more swipes = further, faster), tap stops it anywhere;
+   *           tap while stopped = flow by itself (teleprompter), tap again to stop
+   *   double tap = back   long press = Pages / Scroll, extra items, every page
+   */
+  textView(o: {
+    title: () => string
+    menuTitle: string
+    get: () => { lines: string[]; pages: number[] }
+    top: number
+    onMove?: (top: number) => void
+    atEnd?: () => void
+    extra?: (close: () => void) => Array<{ label: string; act: () => void }>
+  }): TextView {
+    const mode = (): 'page' | 'flow' => (!this.settings.readMode || this.settings.readMode === 'page' ? 'page' : 'flow')
+    const maxTop = () => Math.max(0, o.get().lines.length - BODY_LINES)
+    const moved = () => { o.onMove?.(flow.top); return this.draw() }
+    const flow = new Flow(o.top, maxTop, moved)
+    const pageNow = () => pageOf(o.get().pages, flow.top)
+    const goPage = (n: number) => {
+      const { pages } = o.get()
+      flow.top = pages[Math.min(Math.max(0, n), pages.length - 1)]
+      void moved()
+    }
+    const atEnd = () => (mode() === 'page' ? pageNow() >= o.get().pages.length - 1 : flow.top >= maxTop())
+    const view: TextView = {
+      flow,
+      jump: line => {
+        flow.stop()
+        flow.top = Math.max(0, line) // the view clamps it to the end
+        void moved()
+      },
       render: () => {
-        const { lines, pages } = get()
-        page = Math.min(Math.max(0, page), pages.length - 1)
-        return { head: headLine(fit(c.title, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`), body: pageText(lines, pages, page) }
+        const { lines, pages } = o.get()
+        let body: string, pos: string
+        if (mode() === 'page') {
+          const p = pageNow()
+          body = pageText(lines, pages, p)
+          pos = `${p + 1}/${pages.length}`
+        } else {
+          const max = maxTop()
+          flow.top = Math.min(flow.top, max)
+          body = lines.slice(flow.top, flow.top + BODY_LINES).join('\n').replace(/\n+$/, '')
+          pos = (max ? Math.round((flow.top / max) * 100) : 100) + '%' + (flow.auto ? ' ▶' : '')
+        }
+        return { head: headLine(fit(o.title(), INNER_W - 150), `${pos}  ${clock()}`), body }
       },
       on: a => {
-        if (a === 'back') { this.pop(); return }
-        if (a === 'up') { if (page > 0) { page--; this.draw() } return }
-        if (a === 'down') { if (page < last()) { page++; this.draw() } return }
-        if (a === 'select') {
-          if (page < last()) { page++; this.draw() }
-          else if (c.error) this.retry(c)
-          else if (!c.pending) followUp()
+        if (a === 'back') { flow.stop(); this.pop(); return }
+        if (mode() === 'page') {
+          if (a === 'down') { if (!atEnd()) goPage(pageNow() + 1) }
+          else if (a === 'up') { if (pageNow() > 0) goPage(pageNow() - 1) }
+          else if (a === 'select') { if (atEnd()) o.atEnd?.(); else goPage(pageNow() + 1) }
+          return
+        }
+        if (a === 'down') flow.flick(1)
+        else if (a === 'up') flow.flick(-1)
+        else if (a === 'select') {
+          if (flow.moving) { flow.stop(); void this.draw() }
+          else if (atEnd() && o.atEnd) o.atEnd()
+          else flow.toggleAuto()
         }
       },
       hold: () => {
-        const { lines, pages } = get()
-        const list = this.menu('CHAT', () => [
-          { label: 'Ask a follow-up', act: () => { this.popTo(screen); followUp() } },
-          { label: 'Newest message', act: () => { page = get().newest; this.popTo(screen) } },
+        flow.stop()
+        const { lines, pages } = o.get()
+        const close = () => this.popTo(view)
+        const setMode = (m: 'page' | 'flow') => {
+          this.settings.readMode = m
+          void this.saveSettings()
+          close()
+          if (m === 'page') goPage(pageNow())
+        }
+        const mark = (m: 'page' | 'flow') => (mode() === m ? '● ' : '○ ')
+        const extra = o.extra?.(close) ?? []
+        const list = this.menu(o.menuTitle, () => [
+          { label: mark('page') + 'Pages', act: () => setMode('page') },
+          { label: mark('flow') + 'Scroll (flows like a phone)', act: () => setMode('flow') },
+          ...extra,
           ...pages.map((from, i) => {
             const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
-            return { label: `${i + 1}   ${first}`, act: () => { page = i; this.popTo(screen) } }
+            return { label: `${i + 1}   ${first}`, act: () => { close(); view.jump(from) } }
           }),
         ], () => `${pages.length} pages`)
-        list.sel = 2 + page
+        list.sel = 2 + extra.length + pageNow()
         this.push(list)
       },
     }
-    return screen
+    return view
   }
 
   docsScreen(): Screen {
@@ -329,105 +398,26 @@ export class App {
       () => `${this.docs.length}  ${clock()}`)
   }
 
-  /**
-   * Read a document page by page, like a book. Each page is exactly what fits on the lens,
-   * so the glasses never scroll the text themselves.
-   *   swipe down or tap = next page   swipe up = previous page
-   *   long press = contents           double tap = back to the documents
-   */
+  /** Read a document, as pages or flowing (see textView). Your place is remembered. */
   readerScreen(doc: Doc): Screen & { docId: string } {
-    let cache: { lines: string[]; heads: Array<{ h: number; t: string; line: number }>; pages: number[] } | null = null
-    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    let cache: { lines: string[]; pages: number[] } | null = null
     const get = () => {
-      if (!cache) { const l = layout(doc, wrapBody); cache = { ...l, pages: paginate(l.lines, BODY_LINES, l.heads.map(h => h.line)) } }
+      if (!cache) { const l = layout(doc, wrapBody); cache = { lines: l.lines, pages: paginate(l.lines, BODY_LINES, l.heads.map(h => h.line)) } }
       return cache
     }
-    // Reading mode, chosen with a long press: turn pages, or scroll 1 / 3 lines per swipe.
-    // Either way the text box never receives swipes, so the glasses never slide it themselves.
-    type Mode = 'page' | 'scroll1' | 'scroll3' | 'scroll5'
-    const mode = (): Mode => {
-      const m = this.settings.readMode
-      return m === 'scroll1' || m === 'scroll3' || m === 'scroll5' ? m : 'page'
-    }
-    // Quick swipes in a row in the same direction scroll further each time (up to 3x the step).
-    let lastSwipe = { at: 0, dir: '' as '' | 'up' | 'down', boost: 1 }
-    const boosted = (dir: 'up' | 'down') => {
-      const now = Date.now()
-      lastSwipe.boost = lastSwipe.dir === dir && now - lastSwipe.at < 700 ? Math.min(3, lastSwipe.boost + 1) : 1
-      lastSwipe = { at: now, dir, boost: lastSwipe.boost }
-      return lastSwipe.boost
-    }
-    let page = pageOf(get().pages, doc.top)
-    let top = Math.max(0, doc.top) // first line shown when scrolling
-    const savePlace = () => {
-      clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
-    }
-    const show = (n: number) => {
-      const { pages } = get()
-      page = Math.min(Math.max(0, n), pages.length - 1)
-      top = pages[page]
-      doc.top = top
-      savePlace()
-      this.draw()
-    }
-    const scrollTo = (line: number) => {
-      const { lines, pages } = get()
-      top = Math.min(Math.max(0, line), Math.max(0, lines.length - BODY_LINES))
-      page = pageOf(pages, top)
-      doc.top = top
-      savePlace()
-      this.draw()
-    }
-    const setMode = (m: Mode) => {
-      this.settings.readMode = m
-      void this.saveSettings()
-      this.popTo(reader)
-      if (m === 'page') show(pageOf(get().pages, top))
-      else scrollTo(top)
-    }
-    /** Long press: reading mode on top, then every page from 1 to the last with its first words. */
-    const contents = () => {
-      const { lines, pages } = get()
-      const mark = (m: Mode) => (mode() === m ? '● ' : '○ ')
-      const list = this.menu('READING', () => [
-        { label: mark('page') + 'Turn pages', act: () => setMode('page') },
-        { label: mark('scroll1') + 'Scroll 1 line', act: () => setMode('scroll1') },
-        { label: mark('scroll3') + 'Scroll 3 lines', act: () => setMode('scroll3') },
-        { label: mark('scroll5') + 'Scroll 5 lines', act: () => setMode('scroll5') },
-        ...pages.map((from, i) => {
-          const first = lines.slice(from, from + BODY_LINES).find(l => l.trim()) || ''
-          return { label: `${i + 1}   ${first}`, act: () => { this.popTo(reader); if (mode() === 'page') show(i); else scrollTo(from) } }
-        }),
-      ], () => `${pages.length} pages`)
-      list.sel = 4 + page
-      this.push(list)
-    }
-    const reader: Screen & { docId: string } = {
-      docId: doc.id,
-      render: () => {
-        const { lines, pages } = get()
-        page = Math.min(Math.max(0, page), pages.length - 1)
-        const body = mode() === 'page'
-          ? pageText(lines, pages, page)
-          : lines.slice(top, top + BODY_LINES).join('\n').replace(/\n+$/, '')
-        return { head: headLine(fit(doc.name, INNER_W - 150), `${page + 1}/${pages.length}  ${clock()}`), body }
+    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    const view = this.textView({
+      title: () => doc.name,
+      menuTitle: 'READING',
+      get,
+      top: Math.max(0, doc.top || 0),
+      onMove: top => {
+        doc.top = top
+        clearTimeout(saveTimer)
+        saveTimer = setTimeout(() => { void docStore.put(doc).catch(() => {}) }, 800)
       },
-      on: a => {
-        if (a === 'back') { this.pop(); return }
-        const m = mode()
-        if (m === 'page') {
-          if (a === 'down' || a === 'select') { if (page < get().pages.length - 1) show(page + 1) }
-          else if (a === 'up') { if (page > 0) show(page - 1) }
-        } else {
-          const step = m === 'scroll1' ? 1 : m === 'scroll3' ? 3 : 5
-          if (a === 'down' || a === 'select') scrollTo(top + step * boosted('down'))
-          else if (a === 'up') scrollTo(top - step * boosted('up'))
-        }
-      },
-      hold: contents,
-    }
-    return reader
+    })
+    return Object.assign(view, { docId: doc.id })
   }
 
   shopScreen(): Screen {
@@ -527,6 +517,69 @@ export class App {
   }
 }
 
+// ---------- flowing scroll ----------
+// The lens can only move text by whole lines (the SDK has no pixel offset for text), so "smooth"
+// means one line at a time, quickly, slowing down at the end like a flick on a phone.
+
+export type TextView = Screen & { flow: Flow; jump(line: number): void }
+
+const FLICK_LINES = 6 // one swipe glides this many lines; quick swipes in a row add up
+const AUTO_MS = 1400 // tap-to-flow speed: one line every 1.4 s
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+export class Flow {
+  private remaining = 0
+  private dir: 1 | -1 = 1
+  private running = false
+  private lastSwipe = 0
+  auto = false
+
+  constructor(public top: number, private max: () => number, private step: () => Promise<unknown>) {}
+
+  get moving(): boolean { return this.remaining > 0 || this.auto }
+
+  /** A swipe: glide in that direction. A swipe the other way while gliding stops it. */
+  flick(dir: 1 | -1): void {
+    this.auto = false
+    const now = Date.now()
+    if (this.remaining > 0 && dir !== this.dir) { this.remaining = 0; this.lastSwipe = now; return }
+    const quick = dir === this.dir && now - this.lastSwipe < 900
+    this.lastSwipe = now
+    this.dir = dir
+    this.remaining = Math.min(80, (quick ? this.remaining : 0) + FLICK_LINES * (quick ? 2 : 1))
+    void this.loop()
+  }
+
+  toggleAuto(): void {
+    this.remaining = 0
+    this.auto = !this.auto
+    this.dir = 1
+    void this.loop()
+  }
+
+  stop(): void { this.remaining = 0; this.auto = false }
+
+  private async loop(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      while (this.remaining > 0 || this.auto) {
+        const next = Math.min(Math.max(0, this.top + this.dir), this.max())
+        if (next === this.top) { this.remaining = 0; this.auto = false; break } // reached the start or the end
+        this.top = next
+        if (this.remaining > 0) this.remaining--
+        await this.step() // waits until the glasses have the new text, so it never runs ahead of them
+        const r = this.remaining
+        await sleep(this.auto ? AUTO_MS : r >= 6 ? 40 : 40 + (6 - r) * 30) // ease out at the end
+      }
+    } finally {
+      this.running = false
+      void this.step() // redraw the header (auto mark off)
+    }
+  }
+}
+
 // ---------- pages ----------
 // The lens shows BODY_LINES lines. Long text is cut into pages of exactly that many lines,
 // so a text box never holds more than fits (otherwise the glasses start scrolling it themselves).
@@ -570,12 +623,13 @@ This is a sample document, so you can try the reader right away. Add your own fi
 
 ## Moving around
 
-- Swipe down (forward) or tap: next page.
-- Swipe up (back): previous page.
-- Long press: contents. Jump to a heading, to 25, 50 or 75 percent, or to the first or last page.
-- Double tap: back to your documents.
+Two ways to read. Long press to switch; Ghost remembers your choice.
 
-The top line shows the page number. Ghost remembers your page in every document.
+Pages: swipe down or tap for the next page, swipe up for the previous one.
+
+Scroll: swipe and the text flows line by line, like on a phone. Swipe again quickly to go further. Tap to stop it anywhere. Tap again and it flows by itself, slowly, until you tap.
+
+The long press menu also lists every page, so you can jump anywhere. Double tap: back to your documents.
 
 ## Files you can add
 
