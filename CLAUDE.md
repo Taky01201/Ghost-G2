@@ -78,6 +78,9 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.2 (2026-11-24): Taki: "can you make tinier letters?" Two more picture sizes: Micro 12 px (~18 lines), Nano 10 px
+(~22 lines). Default stays Tiny. Nano checked in the simulator (sharp there); real-lens readability unknown.
+
 0.8.1 (2026-11-24): Taki: "every setting should stay where it is when I set it; text by default: tiny". Settings no longer
 change each other. Scroll + a small size: Scroll READS in Normal (the glasses only scroll their own font; `shownSize`),
 the chosen size stays and is used by Pages; Settings shows a note line then. Default text size Tiny, and a one-time reset

@@ -9,7 +9,7 @@ import { Store } from './store'
 import { fit, tail, wrapWith } from './glyph'
 import { MARK_H, docStore, layout, parseMarkdown, type Doc } from './docs'
 
-export const VERSION = '0.8.1'
+export const VERSION = '0.8.2'
 
 interface Screen {
   render(): { head: string; body: Body }
@@ -596,12 +596,14 @@ export interface Built {
 
 // ---------- text sizes ----------
 // Normal = the glasses' own font. Smaller sizes are drawn on the phone and sent as a picture.
-export type TextSize = 'normal' | 'medium' | 'small' | 'tiny'
+export type TextSize = 'normal' | 'medium' | 'small' | 'tiny' | 'micro' | 'nano'
 export const TEXT_SIZES: Array<{ id: TextSize; label: string; px: number | null }> = [
   { id: 'normal', label: 'Normal', px: null },
   { id: 'medium', label: 'Medium', px: 20 },
   { id: 'small', label: 'Small', px: 17 },
   { id: 'tiny', label: 'Tiny', px: 14 },
+  { id: 'micro', label: 'Micro', px: 12 },
+  { id: 'nano', label: 'Nano', px: 10 },
 ]
 const PIC_PAD = 4
 const pictureFont = (px: number) => `${px}px -apple-system, "Helvetica Neue", Arial, sans-serif`
