@@ -68,6 +68,12 @@ Drive it: `POST :9898/api/input {"action":"up|down|click|double_click|long_press
 screenshot `GET :9898/api/screenshot/glasses` (576×288 PNG, transparent background), logs `GET :9898/api/console`.
 
 ## Status
+0.8.7 (2026-11-25): Taki: after taking photos, Cancel "re-opens every time, I can't text the AI". Cause: the 0.6.1 retry
+treated any Cancel within 1.5 s as "camera still closing". Now Cancel always stops; only a null within 400 ms (faster
+than a person can tap) after at least one photo is retried, once per shot. Tested with a stand-in camera.
+Glasses menu: private builds never show there (Even docs); install from Me → Beta tester with an Active tester.
+Only app.json + app.ts carry the version from 0.8.6 on (package.json has local edits on his PC).
+
 0.8.5 (2026-11-24): Taki: "if I send a pic, it immediately does all of the tasks on the pic". Photo with no text →
 "Do all the tasks in this photo / these photos." System prompt (openai.ts): with photos, do every task/question in
 order, numbered like the photo, each ending "Answer: ...", don't ask first; no task → describe briefly; his own text

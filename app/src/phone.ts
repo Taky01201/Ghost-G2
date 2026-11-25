@@ -224,9 +224,9 @@ export function mountPhonePage(app: App, bridge: EvenAppBridge): void {
         const opened = Date.now()
         const shot = await bridge.captureImageFromCamera()
         if (!shot?.base64) {
-          // A real Cancel takes a person at least a second. An instant "nothing" means the camera
-          // was still closing from the last photo: wait and open it again.
-          if (Date.now() - opened < 1500 && quickNulls < 3) {
+          // Cancel ends it. Only an INSTANT "nothing" (faster than anyone can tap Cancel) means the
+          // camera was still closing from the last photo: then open it once more.
+          if (Date.now() - opened < 400 && quickNulls < 1 && photos.length) {
             quickNulls++
             await sleep(800)
             continue
