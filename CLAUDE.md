@@ -220,3 +220,21 @@ Updates: bump the version in `app.json` + `package.json` + `VERSION` in app.ts, 
 
 Design prototype of all screens: https://claude.ai/artifact/WY9CeLXG9mgLZ4Z2bJkGRK (web simulator).
 Older DIY-glasses hardware project ("Ghost G2" 3D model): https://claude.ai/artifact/WjcTwQZkTpyQyW6TiAdVyx
+
+## Ghost OS (native iPhone app, `native/`), started 2026-11-26
+Taki wants to rewrite Ghost as his own "OS" for the glasses (own home screen, AI controls everything, settings
+everywhere, no Even app). Decisions and findings:
+- iPhone only (his SIM, AirPods and music stay on the iPhone). Android hub was rejected (two phones, hotspot).
+- Connection: Mentra's open-source G2 driver, Swift package `Mentra-Community/mentra-bluetooth-sdk-ios`
+  (Apache 2.0; pinned exact `3.5.0-dev.1545`, dev builds may change API). Works on STOCK firmware (Taki ran
+  MentraOS on his G2). Has: text/bitmap display, touch gestures (tap/double/triple/hold/swipe), mic (LC3/PCM), IMU,
+  head-up angle, brightness, dashboard/menu, calendar, ring-link command. Only one app can hold the glasses
+  (disconnect the Even app first).
+- Notifications: the G2 reads iPhone notifications ITSELF via ANCS; the app only enables it
+  (`configureNativeNotifications`). The app cannot read the text or reply. Calls/SMS show too (unverified).
+- Music: YouTube Music can't be controlled from an iPhone app (no API; his Shortcuts test failed). Spotify could.
+- Build: xtool on Windows (WSL), free Apple ID; long-term install via SideStore (auto-renews 7-day signing).
+- Rejected: Even Enterprise SDK (alpha, by application, team-oriented, special firmware), custom firmware
+  (faceclaw/g2flash: brick/warranty risk), Huawei P20 Lite.
+- Status: proof of concept written (connect, "Hello Taki", gestures, notifications). NEVER COMPILED yet (no Swift/
+  Darwin SDK in the cloud session): first compile happens on his PC with `xtool dev`; fix API mismatches there.
