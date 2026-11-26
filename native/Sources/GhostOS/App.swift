@@ -24,19 +24,59 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     private(set) lazy var lens = Lens(glasses: self)
 
     @Published var found: [Device] = []
-    @Published var status = "Not connected"
+    @Published var status = "Not connected" {
+        didSet { if status != oldValue { note("status: \(status)") } }
+    }
     @Published var lastGesture = "-"
     @Published var log: [String] = []
     @Published var info = GlassesInfo()
 
-    /// Saved on the phone; applied to the glasses on every connect.
-    @Published var notificationsOn: Bool = UserDefaults.standard.object(forKey: "notificationsOn") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(notificationsOn, forKey: "notificationsOn") }
+    /// Saved to Documents/settings.json on every change (see Settings.swift).
+    private var settings = SettingsFile.load() {
+        didSet { SettingsFile.save(settings) }
     }
+
+    /// Applied to the glasses on every connect.
+    @Published var notificationsOn: Bool = SettingsFile.load().notificationsOn {
+        didSet { settings.notificationsOn = notificationsOn }
+    }
+
+    /// Name of the last connected glasses (e.g. S200LACJ130737). The SDK keeps it only in memory, so we save it.
+    private var savedGlassesName: String? {
+        get { settings.glassesName }
+        set { if settings.glassesName != newValue { settings.glassesName = newValue } }
+    }
+
+    /// Set while a connect attempt runs: SDK "disconnected" updates and the end of a scan don't overwrite the status.
+    private var connectingTo: String?
+    private var connectTimeout: Task<Void, Never>?
 
     override init() {
         super.init()
         sdk.delegate = self
+        note("app start, remembered glasses: \(savedGlassesName ?? "none")")
+        autoReconnect()
+    }
+
+    /// On start (after an update or restart) connect to the remembered glasses by themselves.
+    /// Bluetooth may still be waking up right after launch, so retry for ~20 s.
+    private func autoReconnect() {
+        guard let name = savedGlassesName else { return }
+        Task {
+            var lastError = ""
+            for attempt in 1...10 {
+                if info.connected || connectingTo != nil { return }
+                do {
+                    try startConnect(Device(model: .g2, name: name))
+                    note("auto-reconnect to \(name) (try \(attempt))")
+                    return
+                } catch {
+                    lastError = "\(error)"
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            note("auto-reconnect gave up: \(lastError)")
+        }
     }
 
     func scan() {
@@ -49,7 +89,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
                 Task { @MainActor in
                     guard let self else { return }
                     self.found = devices
-                    if !self.info.connected {
+                    if !self.info.connected && self.connectingTo == nil {
                         self.status = devices.isEmpty ? "No G2 found. Is the Even app disconnected?" : "Pick your glasses"
                     }
                 }
@@ -60,9 +100,27 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     }
 
     func connect(_ device: Device) {
+        do { try startConnect(device) } catch { status = "Connect failed: \(error)" }
+    }
+
+    private func startConnect(_ device: Device) throws {
         scanSession?.stop()
+        try sdk.connect(to: device)
+        connectingTo = device.name
         status = "Connecting to \(device.name)..."
-        do { try sdk.connect(to: device) } catch { status = "Connect failed: \(error)" }
+        connectTimeout?.cancel()
+        connectTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard let self, !Task.isCancelled, self.connectingTo != nil else { return }
+            self.connectingTo = nil
+            if !self.info.connected { self.status = "Could not connect. Try Search for G2." }
+        }
+    }
+
+    private func connectFinished() {
+        connectingTo = nil
+        connectTimeout?.cancel()
+        connectTimeout = nil
     }
 
     func disconnect() {
@@ -96,6 +154,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     func note(_ s: String) {
         log.insert(s, at: 0)
         if log.count > 40 { log.removeLast() }
+        LogFile.append(s)
     }
 
     // MARK: delegate
@@ -103,6 +162,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didUpdateGlasses glasses: GlassesRuntimeState) {
         if case let .connected(battery, _, device, firmware, _, ready, _, _, _) = glasses {
             let wasReady = info.ready
+            if let name = connectingTo ?? device.serialNumber, !name.isEmpty { savedGlassesName = name }
+            connectFinished()
             info = GlassesInfo(
                 connected: true, ready: ready, battery: battery.level, charging: battery.charging,
                 name: device.bluetoothName, firmware: firmware.version ?? device.firmwareVersion
@@ -114,7 +175,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             }
         } else {
             info = GlassesInfo()
-            status = "Not connected (\(glasses.connection))"
+            if connectingTo == nil { status = "Not connected (\(glasses.connection))" }
             lens.stop()
         }
     }
@@ -135,6 +196,10 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
 
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didFail error: BluetoothSdkError) {
         note("error: \(error)")
+        if connectingTo != nil, "\(error)".contains("pair_failure") {
+            connectFinished()
+            status = "Connect failed: \(error)"
+        }
     }
 }
 

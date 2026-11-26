@@ -259,6 +259,14 @@ everywhere, no Even app). Decisions and findings:
     menu entries and calendar events, but `setDashboardMenu` / `setCalendarEvents` are internal (would need a fork).
     `setTouchGestureDefaultBehaviorEnabled` (stop a tap opening the system menu) is Mentra Live only, not G2: firmware
     and Ghost OS both get every gesture, so pick Ghost gestures that don't clash.
+  - 2026-11-27 night: home screen on the lens (Lens.swift: swipe moves, tap opens, double tap back) ✅ on the G2.
+    Analytics off. Log file Documents/ghost-log.txt + settings Documents/settings.json (written at once; UserDefaults
+    lost the glasses' name when the app was swiped away). Read both over the cable: `bash native/tools/pull-log.sh`
+    in WSL (app id on the phone: XTL-8T6ZQNBGKQ.com.taky.ghostos, container access works, Documents access doesn't).
+    Auto-reconnect on app start ✅ (twice). Status no longer flips to "Not connected" while connecting ✅.
+    Every install closes the app → glasses drop to their dashboard: normal for dev installs.
+    The firmware sometimes sends `system_exit` by itself (seen 2 s after connecting): the SDK only marks the page dead,
+    so Ghost redraws after 1.5 s (max 5 per 30 s). NOT yet seen firing; check the log for "redraw after system_exit".
   - Proposed next order (Taki to confirm): Ghost home screen + gesture menu → port reader, then ChatGPT + photos →
     voice (hold + talk) → TradingBuddy on the lens → SideStore when he says so.
   - Open: Mentra SDK sends usage analytics to Mentra by default and checks core.mentraglass.com for updates;

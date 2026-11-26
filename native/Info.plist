@@ -6,6 +6,10 @@
     <string>Ghost OS</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Ghost OS connects to your Even G2 glasses over Bluetooth.</string>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>UIBackgroundModes</key>
     <array>
         <string>bluetooth-central</string>

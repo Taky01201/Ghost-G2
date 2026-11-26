@@ -94,8 +94,32 @@ final class Lens {
             goHome()
         case (_, "foreground_enter"):
             render()   // our screen is back after the system took it
+        case (_, "system_exit"):
+            recoverAfterSystemExit()
         default:
             break
+        }
+    }
+
+    // The G2 firmware sometimes closes our screen by itself (`system_exit`, no touch; Mentra's G2 driver notes it
+    // "spams systemExit"). The SDK then only marks the page dead, so we draw again, which recreates it.
+    // Guard: one redraw per 1.5 s, and stop after 5 exits in 30 s (then the next gesture brings Ghost back).
+    private var recentExits: [Date] = []
+    private var recoverTask: Task<Void, Never>?
+
+    private func recoverAfterSystemExit() {
+        let now = Date()
+        recentExits = recentExits.filter { now.timeIntervalSince($0) < 30 } + [now]
+        guard recentExits.count <= 5 else {
+            glasses.note("lens: system_exit x\(recentExits.count) in 30 s, not redrawing")
+            return
+        }
+        recoverTask?.cancel()
+        recoverTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled, self.active else { return }
+            self.glasses.note("lens: redraw after system_exit")
+            self.render()
         }
     }
 
