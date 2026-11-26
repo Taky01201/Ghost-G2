@@ -1,9 +1,6 @@
-// Ghost OS, proof of concept. Goal: prove that our own iPhone app can
-//   1. find and connect to the G2 (Even app disconnected),
-//   2. put text on the lens,
-//   3. receive touchpad gestures,
-//   4. switch on the glasses' own iPhone notifications (ANCS: the glasses read them themselves).
-// Everything else (home screen, AI, settings) comes after this works on the real glasses.
+// Ghost OS: Taki's own iPhone app that drives the Even G2 directly over Bluetooth (no Even app).
+// Proven on the real glasses 2026-11-27: connect, text on the lens, gestures, stays connected when locked.
+// Now: the Ghost home screen on the lens (menu driven by touchpad gestures). The lens screens live in Lens.swift.
 import MentraBluetoothSDK
 import SwiftUI
 
@@ -20,14 +17,22 @@ struct GhostOSApp: App {
 
 @MainActor
 final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
-    private let sdk = MentraBluetoothSDK()
+    // Analytics off (Taki's choice, 2026-11-27): no usage data to Mentra. The SDK still asks Mentra's
+    // server once whether a newer SDK version exists (sends only the SDK version).
+    let sdk = MentraBluetoothSDK(configuration: MentraBluetoothSDKConfiguration(analytics: .disabled))
     private var scanSession: ScanSession?
-    private var greeted = false
+    private(set) lazy var lens = Lens(glasses: self)
 
     @Published var found: [Device] = []
     @Published var status = "Not connected"
     @Published var lastGesture = "-"
     @Published var log: [String] = []
+    @Published var info = GlassesInfo()
+
+    /// Saved on the phone; applied to the glasses on every connect.
+    @Published var notificationsOn: Bool = UserDefaults.standard.object(forKey: "notificationsOn") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(notificationsOn, forKey: "notificationsOn") }
+    }
 
     override init() {
         super.init()
@@ -44,7 +49,9 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
                 Task { @MainActor in
                     guard let self else { return }
                     self.found = devices
-                    self.status = devices.isEmpty ? "No G2 found. Is the Even app disconnected?" : "Pick your glasses"
+                    if !self.info.connected {
+                        self.status = devices.isEmpty ? "No G2 found. Is the Even app disconnected?" : "Pick your glasses"
+                    }
                 }
             })
         } catch {
@@ -54,7 +61,6 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
 
     func connect(_ device: Device) {
         scanSession?.stop()
-        greeted = false
         status = "Connecting to \(device.name)..."
         do { try sdk.connect(to: device) } catch { status = "Connect failed: \(error)" }
     }
@@ -63,23 +69,31 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         sdk.disconnect()
     }
 
+    /// Puts text on the lens (one full-screen text box drawn by the glasses' own font).
     func show(_ text: String) {
         Task {
             do { try await sdk.displayText(text) } catch { note("display failed: \(error)") }
         }
     }
 
-    /// The glasses read iPhone notifications themselves (like a smartwatch). This only switches it on.
-    func enableNotifications() {
+    /// The glasses read iPhone notifications themselves (like a smartwatch). This switches it on or off.
+    func applyNotifications() {
         do {
-            try sdk.configureNativeNotifications(NativeNotificationConfig(enabled: true, autoDisplay: true, durationSeconds: 6))
-            note("notifications: \(sdk.getNativeNotificationStatus())")
+            try sdk.configureNativeNotifications(
+                NativeNotificationConfig(enabled: notificationsOn, autoDisplay: true, durationSeconds: 6)
+            )
+            note("notifications \(notificationsOn ? "on" : "off"): \(sdk.getNativeNotificationStatus().state)")
         } catch {
             note("notifications failed: \(error)")
         }
     }
 
-    private func note(_ s: String) {
+    /// Text under the header of the glasses' own dashboard (the time/date/battery screen). Session only.
+    func setDashboardNote(_ text: String) {
+        Task { await sdk.setDashboardContent(text) }
+    }
+
+    func note(_ s: String) {
         log.insert(s, at: 0)
         if log.count > 40 { log.removeLast() }
     }
@@ -87,15 +101,21 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     // MARK: delegate
 
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didUpdateGlasses glasses: GlassesRuntimeState) {
-        if case let .connected(battery, _, _, _, _, ready, _, _, _) = glasses {
+        if case let .connected(battery, _, device, firmware, _, ready, _, _, _) = glasses {
+            let wasReady = info.ready
+            info = GlassesInfo(
+                connected: true, ready: ready, battery: battery.level, charging: battery.charging,
+                name: device.bluetoothName, firmware: firmware.version ?? device.firmwareVersion
+            )
             status = "Connected" + (battery.level.map { ", battery \($0)%" } ?? "") + (ready ? "" : " (starting...)")
-            if ready && !greeted {
-                greeted = true
-                show("Hello Taki\nGhost OS is talking to your glasses.\nTap or swipe the touchpad.")
+            if ready && !wasReady {
+                applyNotifications()
+                lens.start()
             }
         } else {
+            info = GlassesInfo()
             status = "Not connected (\(glasses.connection))"
-            greeted = false
+            lens.stop()
         }
     }
 
@@ -104,10 +124,9 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         case let .touch(touch):
             let name = touch.gestureName ?? "touch"
             lastGesture = name
-            show("You did: \(name)")
+            lens.handle(gesture: name)
         case let .buttonPress(press):
             lastGesture = "button \(press)"
-            show("Button: \(press)")
         default:
             break
         }
@@ -117,6 +136,15 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didFail error: BluetoothSdkError) {
         note("error: \(error)")
     }
+}
+
+struct GlassesInfo: Equatable {
+    var connected = false
+    var ready = false
+    var battery: Int?
+    var charging = false
+    var name: String?
+    var firmware: String?
 }
 
 struct ContentView: View {
@@ -134,10 +162,12 @@ struct ContentView: View {
                     }
                     Button("Disconnect", role: .destructive) { glasses.disconnect() }
                 }
-                Section("Test") {
+                Section("Lens") {
+                    Button("Show Ghost home on glasses") { glasses.lens.goHome() }
+                    Toggle("iPhone notifications on the glasses", isOn: $glasses.notificationsOn)
+                        .onChange(of: glasses.notificationsOn) { glasses.applyNotifications() }
                     TextField("Text for the lens", text: $text)
-                    Button("Show on glasses") { glasses.show(text) }
-                    Button("Turn on iPhone notifications on the glasses") { glasses.enableNotifications() }
+                    Button("Show this text on glasses") { glasses.show(text) }
                     Text("Last gesture: \(glasses.lastGesture)")
                 }
                 Section("Log") {
