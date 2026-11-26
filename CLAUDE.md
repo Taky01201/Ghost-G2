@@ -236,5 +236,18 @@ everywhere, no Even app). Decisions and findings:
 - Build: xtool on Windows (WSL), free Apple ID; long-term install via SideStore (auto-renews 7-day signing).
 - Rejected: Even Enterprise SDK (alpha, by application, team-oriented, special firmware), custom firmware
   (faceclaw/g2flash: brick/warranty risk), Huawei P20 Lite.
-- Status: proof of concept written (connect, "Hello Taki", gestures, notifications). NEVER COMPILED yet (no Swift/
-  Darwin SDK in the cloud session): first compile happens on his PC with `xtool dev`; fix API mismatches there.
+- Status: proof of concept written (connect, "Hello Taki", gestures, notifications).
+- 2026-11-26/27, first build on Taki's PC (`C:\Claude\EvenRealitiesG2\GhostOS`, WSL Ubuntu 26.04, Swift 6.4.3 via
+  swiftly, xtool 1.24.0, Xcode 27.1, iPhone18,5 on iOS 27.2.1). Full setup steps in `native/README.md`.
+  - Compiled on the first try, NO code changes needed: every SDK call in App.swift was checked against
+    3.5.0-dev.1545 beforehand and matches.
+  - Install over usbipd failed (`LockdownClient.Error.muxError`, xtool #19). Works through Windows' Apple Devices
+    service: port forward 27015 + `USBMUXD_SOCKET_ADDRESS` in Ubuntu's ~/.bashrc. Phone log: `idevicesyslog -p GhostOS`
+    (the SDK's own `Bridge.log` lines didn't show there; CoreBluetooth lines do).
+  - iPhone: Developer Mode + Trust the developer profile (VPN & Device Management).
+  - Connect failed with `pair_failure: errors:g2RightArmUnavailable`: both arms were "Connected" in iOS Bluetooth
+    (system-held; Even app was already uninstalled, MentraOS Bluetooth denied), the SDK only found the left arm.
+    Fix: Forget both arms in iOS Bluetooth, then Connect in Ghost OS → CONNECTED on the real G2 (2026-11-27).
+  - Open: Mentra SDK sends usage analytics to Mentra by default and checks core.mentraglass.com for updates;
+    offered to switch off (`MentraBluetoothSDK(configuration: .init(analytics: .disabled))`), Taki hasn't decided.
+  - Install expires after 7 days (free Apple ID): rerun `xtool dev` in `native`. SideStore not set up (Taki: not yet).
