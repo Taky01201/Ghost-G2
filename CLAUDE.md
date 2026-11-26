@@ -248,6 +248,19 @@ everywhere, no Even app). Decisions and findings:
   - Connect failed with `pair_failure: errors:g2RightArmUnavailable`: both arms were "Connected" in iOS Bluetooth
     (system-held; Even app was already uninstalled, MentraOS Bluetooth denied), the SDK only found the left arm.
     Fix: Forget both arms in iOS Bluetooth, then Connect in Ghost OS → CONNECTED on the real G2 (2026-11-27).
+  - Checklist on real glasses (2026-11-27): Search ✅, "Hello Taki" ✅, gestures ✅ (lens + app), lock the phone a few
+    minutes ✅ stays connected; after a short Bluetooth drop it reconnected by itself. Notifications: switch accepted
+    (`authorization: authorized`, `enabled: true`, iOS "Share System Notifications" on for both arms) but NOT yet
+    verified: the test reminder was silent on the phone too (likely Focus/notification settings), retest with a real
+    notification. R1: no ring yet.
+  - SDK limits found (3.5.0-dev.1545): G2 firmware owns the idle dashboard, its tap/long-press system menu
+    (brightness etc.) and notification popups. Public: `setDashboardContent` (our text under the dashboard header),
+    `showDashboard`, `setDashboardPosition`, `setHeadUpAngle`, notification config. G2 driver also supports dashboard
+    menu entries and calendar events, but `setDashboardMenu` / `setCalendarEvents` are internal (would need a fork).
+    `setTouchGestureDefaultBehaviorEnabled` (stop a tap opening the system menu) is Mentra Live only, not G2: firmware
+    and Ghost OS both get every gesture, so pick Ghost gestures that don't clash.
+  - Proposed next order (Taki to confirm): Ghost home screen + gesture menu → port reader, then ChatGPT + photos →
+    voice (hold + talk) → TradingBuddy on the lens → SideStore when he says so.
   - Open: Mentra SDK sends usage analytics to Mentra by default and checks core.mentraglass.com for updates;
     offered to switch off (`MentraBluetoothSDK(configuration: .init(analytics: .disabled))`), Taki hasn't decided.
   - Install expires after 7 days (free Apple ID): rerun `xtool dev` in `native`. SideStore not set up (Taki: not yet).
