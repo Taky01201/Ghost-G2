@@ -352,3 +352,23 @@ photos, voice, TradingBuddy, SideStore).
 - Agreed order next: 2. TradingBuddy live (NinjaTrader add-on writes live state, Ghost PC serves it, 1 s refresh, text
   only), 3. Files (browse + read in the reader, send between PCs), 4. Claude terminal. Tailscale free Personal plan.
   The home PC must stay awake with Ghost PC running to be reachable from school.
+
+### TradingBuddy on the glasses: Ghost OS 0.11.0 → 0.12.1 + Ghost PC 0.3.0 (2026-11-27 night), on the real G2
+- NO change to TradingBuddy or NinjaTrader: Ghost PC (pc/GhostPC/TradingModule.cs, GET /trading) only READS files:
+  NinjaTrader add-on `Documents\Trading Journal\NinjaTrader\live\state.json` (accounts: realized/unrealized + lock
+  reason; open trades: floatingNet, rMultiple, stops/targets; 4x/s in a trade, 1/min flat), one JSON per closed
+  trade (that folder + `imported\`; today's net = fills x pointValue - fees, feePerSide x contracts when NT says $0;
+  `recent` in state.json only keeps 5 min), `panel\checklist.txt` ACCOUNT lines (journal names), and the journal's
+  Market Conditions card `<data folder>\market-diary\cards\<date>.jsonl` (newest line, 1/min while the recorder runs;
+  data folder = %APPDATA%\trading-journal\datapath.txt, else ...\data).
+- Accounts shown: never Playback*/Backtest*; Sim101 always; others only when traded today or in a position. The lock
+  is the same for every account (e.g. the regime rule), so it's shown ONCE. TradingBuddy does NOT store breaches
+  (attempt `blown` stays false), so Ghost can't hide breached accounts by itself (Taki was fine with that).
+- Lens: Apps → PC → computer → TradingBuddy = SPLIT layout (head + left 300 px + right 276 px; a page reset to enter).
+  Left: BIAS (net), REGIME, HTF BIAS, ATR speed · value, NEWS, HTF REG, VOL (VIX), DAY (ABOVE VAH / BELOW VAL /
+  BETWEEN VAH-VAL). Right: open trade (P&L, R, SL/TP), accounts with today's net, LOCKED/READY once, then FIT
+  (COMPATIBLE / MIXED / POOR FIT, TradingBuddy's words). Phone polls /trading every second only while it's open.
+- Taki: ONLY double tap goes back (swipe up never leaves a screen), 0.12.0.
+- G2 font (pretext table) has no ✓/✗/▲/▼/▶; ▶ rendered on the real glasses in the Even Hub Ghost, so it stays.
+- Not built yet: phone notification when LOCKED / daily limit; Files; Claude terminal. Home PC: install Ghost PC there
+  (needs .NET 10 desktop runtime, or publish self-contained).
