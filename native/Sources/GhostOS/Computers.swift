@@ -20,6 +20,79 @@ struct PcModule: Codable, Equatable {
     var status: String
 }
 
+/// What Ghost PC's TradingBuddy module sends (GET /trading), see pc/GhostPC/TradingModule.cs.
+struct TradingSnapshot: Decodable, Equatable {
+    struct Account: Decodable, Equatable {
+        var name: String
+        var today: Double
+        var trades: Int
+        var wins: Int
+        var losses: Int
+        var unrealized: Double
+        var locked: String?
+    }
+    struct OpenTrade: Decodable, Equatable {
+        var account: String?
+        var instrument: String?
+        var direction: String?
+        var qty: Int
+        var avgEntry: Double
+        var last: Double
+        var net: Double
+        var r: Double
+        var stop: Double?
+        var target: Double?
+    }
+    struct Condition: Decodable, Equatable {
+        var key: String
+        var label: String
+        var value: String
+        var verdict: String
+        var fresh: Bool
+    }
+    /// The journal's Market Conditions card (newest line of market-diary/cards/<today>.jsonl).
+    struct Card: Decodable, Equatable {
+        var local: String?
+        var bias: String?
+        var net: Int?
+        var regime: String?
+        var htf: String?
+        var htfRegime: String?
+        var atr: Double?
+        var speed: String?
+        var news: String?
+        var newsEvent: String?
+        var newsMinutes: Int?
+        var vol: String?
+        var vix: Double?
+        var dayStart: String?
+        var fit: String?
+        var ageSeconds: Int?
+
+        private enum K: String, CodingKey {
+            case local, bias, net, regime, htf, htfRegime, atr, speed, news, newsEvent, newsMinutes, vol, vix, dayStart, fit, ageSeconds
+        }
+
+        /// Tolerant: a field with an unexpected type is just left out (never breaks the whole update).
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            func str(_ k: K) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
+            func dbl(_ k: K) -> Double? { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil }
+            func int(_ k: K) -> Int? { dbl(k).map { Int($0.rounded()) } }
+            local = str(.local); bias = str(.bias); net = int(.net); regime = str(.regime); htf = str(.htf)
+            htfRegime = str(.htfRegime); atr = dbl(.atr); speed = str(.speed); news = str(.news)
+            newsEvent = str(.newsEvent); newsMinutes = int(.newsMinutes); vol = str(.vol); vix = dbl(.vix)
+            dayStart = str(.dayStart); fit = str(.fit); ageSeconds = int(.ageSeconds)
+        }
+    }
+    var ninjaTrader: String
+    var updated: String?
+    var accounts: [Account]
+    var open: [OpenTrade]
+    var conditions: [Condition]
+    var card: Card?
+}
+
 @MainActor
 final class Computers: ObservableObject {
     @Published private(set) var list: [Computer] = []
@@ -28,6 +101,11 @@ final class Computers: ObservableObject {
     @Published private(set) var modules: [String: [PcModule]] = [:]
     @Published private(set) var lastError: [String: String] = [:]
     var onChange: () -> Void = {}
+    /// Live trading data of the computer whose TradingBuddy screen is open (refreshed every second).
+    @Published private(set) var trading: TradingSnapshot?
+    @Published private(set) var tradingError: String?
+    private var tradingTask: Task<Void, Never>?
+    private var tradingFor: String?
 
     private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("computers.json")
@@ -87,6 +165,47 @@ final class Computers: ObservableObject {
     }
 
     func computer(_ id: String) -> Computer? { list.first { $0.id == id } }
+
+    /// Poll a computer's TradingBuddy module every second while its screen is open on the lens (nil = stop).
+    func watchTrading(_ id: String?) {
+        guard id != tradingFor else { return }
+        tradingFor = id
+        tradingTask?.cancel()
+        trading = nil
+        tradingError = nil
+        guard let id else { return }
+        tradingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.pollTrading(id)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    private func pollTrading(_ id: String) async {
+        guard let c = computer(id), let u = url(c, "trading") else { return }
+        var req = URLRequest(url: u, timeoutInterval: 4)
+        req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard tradingFor == id else { return }
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+                tradingError = "Ghost PC answered \((resp as? HTTPURLResponse)?.statusCode ?? 0)."
+                onChange()
+                return
+            }
+            let snap = try JSONDecoder().decode(TradingSnapshot.self, from: data)
+            let changed = snap != trading || tradingError != nil
+            trading = snap
+            tradingError = nil
+            if changed { onChange() }
+        } catch {
+            guard tradingFor == id else { return }
+            let wasOk = tradingError == nil
+            tradingError = "\(c.name) not reachable."
+            if wasOk { onChange() }
+        }
+    }
 
     private func pollAll() async {
         for c in list { await poll(c) }

@@ -33,7 +33,7 @@ public sealed class GhostConfig
 
 public sealed class GhostState
 {
-    public const string Version = "0.1.0";
+    public const string Version = "0.3.0";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -119,7 +119,7 @@ public sealed class GhostServer
 
     public List<ModuleInfo> Modules() => new()
     {
-        new("trading", "TradingBuddy", "coming next"),
+        new("trading", "TradingBuddy", TradingModule.Status()),
         new("files", "Files", "coming soon"),
         new("claude", "Claude", "coming soon"),
     };
@@ -160,6 +160,14 @@ public sealed class GhostServer
                 if (device == null) return Results.Json(new { error = "Not paired. Pair again with the code in Ghost PC." }, statusCode: 401);
                 state.LastSeen[device.Name] = DateTime.UtcNow;
                 return Results.Json(new { name = state.Config.Name, version = GhostState.Version, modules = Modules() });
+            });
+
+            app.MapGet("/trading", (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                state.LastSeen[device.Name] = DateTime.UtcNow;
+                return Results.Json(TradingModule.Snapshot());
             });
 
             await app.StartAsync();

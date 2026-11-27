@@ -22,7 +22,7 @@ final class Lens {
 
     enum Screen: Equatable {
         case welcome, apps, settings, glassesInfo, docs, chats, pcs
-        case reader(String), convo(String), pc(String)
+        case reader(String), convo(String), pc(String), trading(String)
 
         var key: String {
             switch self {
@@ -34,16 +34,26 @@ final class Lens {
             case .chats: "chats"
             case .pcs: "pcs"
             case let .pc(id): "pc:" + id
+            case let .trading(id): "trading:" + id
             case let .reader(id): "reader:" + id
             case let .convo(id): "convo:" + id
             }
         }
         var isFull: Bool {
-            switch self { case .reader, .convo: true; default: false }
+            switch self { case .reader, .convo, .trading: true; default: false }
         }
     }
 
-    private enum Layout { case home, full }
+    /// home = status strip + 5-line body; full = head + 8-line text (reading); split = head + two columns (trading).
+    private enum Layout { case home, full, split }
+
+    private func layoutFor(_ s: Screen) -> Layout {
+        switch s {
+        case .trading: .split
+        case .reader, .convo: .full
+        default: .home
+        }
+    }
 
     /// A list shown in the body (or the reading menu over a document).
     private struct ListItem { let label: String; let act: () -> Void }
@@ -167,7 +177,7 @@ final class Lens {
         case "long_press": action = "hold"
         case "foreground_enter":
             // Our screen is back after the system took it: one content update revives the page if needed.
-            sender.nudge(layout == .full ? "head" : "wtext")
+            sender.nudge(layout == .home ? "wtext" : "head")
             render()
             return
         case "system_exit":
@@ -190,6 +200,8 @@ final class Lens {
         switch screen {
         case .welcome:
             if action == "down" || action == "select" { push(.apps) }
+        case .trading:
+            if action == "back" { pop() }
         case .reader, .convo:
             textAction(action)
         default:
@@ -249,7 +261,9 @@ final class Lens {
             let pcs = glasses.computers
             guard pcs.online[id] == true else { return [] }
             return (pcs.modules[id] ?? []).map { m in
-                ListItem(label: m.title + (m.status.isEmpty ? "" : "   (" + m.status + ")")) {}
+                ListItem(label: m.title + (m.status.isEmpty ? "" : "   (" + m.status + ")")) { [unowned self] in
+                    if m.id == "trading" { push(.trading(id)) }
+                }
             }
         default:
             return []
@@ -260,7 +274,7 @@ final class Lens {
     func computersChanged() {
         guard active else { return }
         switch screen {
-        case .pcs, .pc: render()
+        case .pcs, .pc, .trading: render()
         default: break
         }
     }
@@ -273,8 +287,7 @@ final class Lens {
         case "down":
             s = min(s + 1, max(0, list.count - 1))
         case "up":
-            if s == 0 { pop(); return }   // up at the top = back (Apps → Welcome)
-            s -= 1
+            s = max(0, s - 1)   // only double tap goes back (Taki, 2026-11-27)
         case "select":
             if screen == .glassesInfo { render(); return }   // refresh
             sel[k] = s
@@ -477,7 +490,7 @@ final class Lens {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self, !Task.isCancelled, self.active, !self.switching else { return }
             self.glasses.note("lens: nudge after system_exit")
-            self.sender.nudge(self.layout == .full ? "head" : "wtext")
+            self.sender.nudge(self.layout == .home ? "wtext" : "head")
             self.render()
         }
     }
@@ -511,8 +524,9 @@ final class Lens {
     /// Show the current screen; switches layout (one page reset) when needed.
     private func refresh() {
         guard active else { return }
-        let need: Layout = screen.isFull ? .full : .home
+        let need = layoutFor(screen)
         if !screen.isFull { text = nil }
+        if case let .trading(id) = screen { glasses.computers.watchTrading(id) } else { glasses.computers.watchTrading(nil) }
         guard need != layout else { render(); return }
         guard !switching else { return }
         switching = true
@@ -524,7 +538,7 @@ final class Lens {
             sender.invalidate()
             switching = false
             // the screen may have changed while the page was reset
-            if (screen.isFull ? Layout.full : .home) != layout { refresh() } else { render() }
+            if layoutFor(screen) != layout { refresh() } else { render() }
         }
     }
 
@@ -539,7 +553,11 @@ final class Lens {
     private func elements() -> [LensElement] {
         let clock = Self.clock()
         shownMinute = clock
-        return layout == .full ? fullElements(clock: clock) : homeElements(clock: clock)
+        switch layout {
+        case .full: return fullElements(clock: clock)
+        case .split: return splitElements(clock: clock)
+        case .home: return homeElements(clock: clock)
+        }
     }
 
     /// FULL layout: head line + 8 lines of text (Pages), or a long part the glasses scroll themselves (Scroll).
@@ -576,6 +594,117 @@ final class Lens {
             .text("head", 0, 0, 576, 40, head.isEmpty ? " " : head),
             .text("text", 0, 40, 576, 248, body.isEmpty ? " " : body),
         ]
+    }
+
+    /// SPLIT layout (TradingBuddy live): head + market conditions on the left + live P&L on the right.
+    /// Ghost PC on that computer reads the journal's Market Conditions card (once a minute) and NinjaTrader's
+    /// TradingBuddy add-on files (up to 4x a second in a trade). Ghost asks every second.
+    ///   TRADING · BOSS                                   NT LIVE  20:45
+    ///   BIAS      SHORT (-4)          |  MNQ SHORT 2 @26330.25
+    ///   REGIME    TRENDING            |  +$185  +1.2R
+    ///   HTF BIAS  BEARISH             |  SL 26345  TP 26290
+    ///   ATR       SLOW · 63.3         |  SIM101            $0
+    ///   NEWS      NONE NEAR           |  FUNDED 02       -$333
+    ///   HTF REG   RANGING             |
+    ///   VOL       EXTREME (VIX 26.8)  |  LOCKED: Regime RANGING...
+    private static let leftW = 284
+    private static let rightW = 262
+
+    private func splitElements(clock: String) -> [LensElement] {
+        guard case let .trading(id) = screen else {
+            return [.text("head", 0, 0, 576, 40, " "), .text("left", 0, 40, 300, 248, " "), .text("right", 300, 40, 276, 248, " ")]
+        }
+        let t = tradingColumns(id, clock: clock)
+        return [
+            .text("head", 0, 0, 576, 40, t.head),
+            .text("left", 0, 40, 300, 248, t.left.isEmpty ? " " : t.left),
+            .text("right", 300, 40, 276, 248, t.right.isEmpty ? " " : t.right),
+        ]
+    }
+
+    private func tradingColumns(_ id: String, clock: String) -> (head: String, left: String, right: String) {
+        let pcs = glasses.computers
+        let name = pcs.computer(id)?.name.uppercased() ?? "PC"
+        guard let snap = pcs.trading else {
+            return (Glyph.spread("TRADING · " + name, clock, Self.fullWrapW), pcs.tradingError ?? "Loading...", "")
+        }
+        func money(_ v: Double) -> String {
+            let s = String(format: "%.2f", abs(v)).replacingOccurrences(of: ".00", with: "")
+            return (v < 0 ? "-$" : v > 0 ? "+$" : "$") + s
+        }
+        func price(_ v: Double) -> String { String(format: "%g", v) }
+        func up(_ s: String?) -> String { (s ?? "?").uppercased() }
+
+        // LEFT: the Market Conditions card, written out (the five Taki checks first).
+        var left: [String] = []
+        if let c = snap.card {
+            func row(_ label: String, _ value: String) -> String {
+                Glyph.fit(label + String(repeating: " ", count: max(1, (92 - Glyph.width(label)) / max(1, Glyph.width(" ")))) + value, Self.leftW)
+            }
+            let bias = c.bias == nil || c.bias == "none" ? "NO BIAS" : up(c.bias)
+            left.append(row("BIAS", bias + (c.net.map { " (\($0 > 0 ? "+" : "")\($0))" } ?? "")))
+            left.append(row("REGIME", up(c.regime)))
+            left.append(row("HTF BIAS", up(c.htf)))
+            left.append(row("ATR", up(c.speed) + (c.atr.map { " · " + String(format: "%.1f", $0) } ?? "")))
+            var news = c.news == nil || c.news == "no news nearby" ? "NONE NEAR" : up(c.news)
+            if let e = c.newsEvent, !e.isEmpty { news = e.uppercased() + (c.newsMinutes.map { " \($0)m" } ?? "") }
+            left.append(row("NEWS", news))
+            left.append(row("HTF REG", up(c.htfRegime)))
+            left.append(row("VOL", up(c.vol) + (c.vix.map { " (VIX " + String(format: "%g", $0) + ")" } ?? "")))
+            if let age = c.ageSeconds, age > 180 {
+                left.append("OLD: card from \(c.local?.suffix(5) ?? "?")")
+            } else {
+                // TradingBuddy's "How the day started": the open vs yesterday's value area.
+                let day: String
+                switch c.dayStart {
+                case "above value": day = "ABOVE VAH"
+                case "below value": day = "BELOW VAL"
+                case "inside value": day = "BETWEEN VAH-VAL"
+                default: day = up(c.dayStart)
+                }
+                left.append(row("DAY", day))
+            }
+        } else {
+            left = ["No conditions yet:", "open TradingBuddy", "(Market Conditions", "recorder) on " + name.capitalized + "."]
+        }
+
+        // RIGHT: open trade(s), then each account once, then the lock once.
+        var right: [String] = []
+        for t in snap.open.prefix(2) {
+            let root = (t.instrument ?? "").components(separatedBy: " ").first ?? ""
+            right.append(Glyph.fit("\(root) \(up(t.direction)) \(t.qty) @\(price(t.avgEntry))", Self.rightW))
+            right.append("\(money(t.net))  \(String(format: "%+.1fR", t.r))")
+            var sl: [String] = []
+            if let s = t.stop { sl.append("SL \(price(s))") }
+            if let g = t.target { sl.append("TP \(price(g))") }
+            if !sl.isEmpty { right.append(Glyph.fit(sl.joined(separator: "  "), Self.rightW)) }
+        }
+        if snap.open.isEmpty { right.append(snap.ninjaTrader == "running" ? "FLAT" : "NINJATRADER CLOSED") }
+        for a in snap.accounts.prefix(4) {
+            let short = a.name.replacingOccurrences(of: "50k ", with: "").replacingOccurrences(of: "Lucid ", with: "").uppercased()
+            right.append(Glyph.spread(Glyph.fit(short, 150), money(a.today), Self.rightW))
+        }
+        let lock = snap.accounts.compactMap(\.locked).first
+        // Strategy fit, in TradingBuddy's words (marketVerdict.ts / tradeMarket.ts).
+        var fit: String?
+        switch snap.card?.fit {
+        case "compatible": fit = "FIT: COMPATIBLE"
+        case "mixed": fit = "FIT: MIXED"
+        case "poor": fit = "FIT: POOR FIT"
+        case "unconfigured": fit = "FIT: NOT SET"
+        case nil: fit = nil
+        default: fit = "FIT: UNKNOWN"
+        }
+        let reserve = Self.fullLines - (fit == nil ? 2 : 3)
+        if right.count > reserve { right = Array(right.prefix(reserve)) }
+        right.append("")
+        right.append(Glyph.fit(lock.map { "LOCKED: " + $0 } ?? (snap.accounts.isEmpty ? "" : "READY"), Self.rightW))
+        if let fit { right.append(fit) }
+
+        let status = snap.ninjaTrader == "running" ? "NT LIVE" : "NT OFF"
+        return (Glyph.spread("TRADING · " + name, status + "  " + clock, Self.fullWrapW),
+                left.prefix(Self.fullLines).joined(separator: "\n"),
+                right.prefix(Self.fullLines).joined(separator: "\n"))
     }
 
     /// HOME layout: status strip (always the same boxes) + a 5-line body that changes with the screen.
