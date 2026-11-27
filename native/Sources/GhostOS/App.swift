@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.7.2"
+let ghostVersion = "0.9.0"
 
 @main
 struct GhostOSApp: App {
@@ -26,6 +26,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     let sdk = MentraBluetoothSDK(configuration: MentraBluetoothSDKConfiguration(analytics: .disabled))
     private var scanSession: ScanSession?
     private(set) lazy var lens = Lens(glasses: self)
+    /// Documents and ChatGPT conversations (phone app + lens).
+    let library = Library()
 
     @Published var found: [Device] = []
     @Published var status = "Not connected" {
@@ -45,6 +47,11 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         didSet { settings.notificationsOn = notificationsOn }
     }
 
+    /// Documents and chats: "page" or "scroll" (saved at once).
+    @Published var readMode: String = SettingsFile.load().readMode ?? "page" {
+        didSet { settings.readMode = readMode }
+    }
+
     /// Name of the last connected glasses (e.g. S200LACJ130737). The SDK keeps it only in memory, so we save it.
     private var savedGlassesName: String? {
         get { settings.glassesName }
@@ -58,6 +65,9 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     override init() {
         super.init()
         sdk.delegate = self
+        library.onChange = { [weak self] convoId, fromPhone in
+            self?.lens.libraryChanged(convoId: convoId, fromPhone: fromPhone)
+        }
         note("app start \(ghostVersion), remembered glasses: \(savedGlassesName ?? "none")")
         autoReconnect()
     }
@@ -200,6 +210,9 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     }
 
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didReceive event: BluetoothEvent) {
+        // Motion samples (~1/s, SDK fork ghost.9). The "put on → Hello Mark" idea (0.8.0) didn't work: on a table
+        // the sensor still jitters ~0.01 g, above the 0.004 "still" limit. Ignored for now (not logged).
+        if case let .raw(name, _) = event, name == "accel_event" { return }
         switch event {
         case let .touch(touch):
             let name = touch.gestureName ?? "touch"
@@ -243,38 +256,4 @@ struct GlassesInfo: Equatable {
     var charging = false
     var name: String?
     var firmware: String?
-}
-
-struct ContentView: View {
-    @EnvironmentObject var glasses: Glasses
-    @State private var text = "Hello from Ghost OS"
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Glasses") {
-                    Text(glasses.status)
-                    Button("Search for G2") { glasses.scan() }
-                    ForEach(glasses.found) { device in
-                        Button("Connect: \(device.name)") { glasses.connect(device) }
-                    }
-                    Button("Disconnect", role: .destructive) { glasses.disconnect() }
-                }
-                Section("Lens") {
-                    Button("Show Ghost on glasses") { glasses.lens.goHome() }
-                    Toggle("iPhone notifications on the glasses", isOn: $glasses.notificationsOn)
-                        .onChange(of: glasses.notificationsOn) { glasses.applyNotifications() }
-                    TextField("Text for the lens", text: $text)
-                    Button("Show this text on glasses") { glasses.show(text) }
-                    Text("Last gesture: \(glasses.lastGesture)")
-                }
-                Section("Log") {
-                    ForEach(Array(glasses.log.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.caption.monospaced())
-                    }
-                }
-            }
-            .navigationTitle("Ghost OS \(ghostVersion)")
-        }
-    }
 }

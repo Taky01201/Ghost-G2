@@ -8,6 +8,11 @@ struct GhostSettings: Codable {
     var glassesName: String?
     /// iPhone notifications on the glasses; applied on every connect.
     var notificationsOn: Bool = true
+    /// Documents and chats: "page" (swipe = next page) or "scroll" (the glasses scroll the text themselves).
+    /// Optional, so a settings file from an older version still loads.
+    var readMode: String?
+    /// "normal" = the glasses' own font. (Smaller sizes = pictures: not built yet.)
+    var textSize: String?
 }
 
 enum SettingsFile {

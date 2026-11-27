@@ -6,6 +6,8 @@
     <string>Ghost OS</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Ghost OS connects to your Even G2 glasses over Bluetooth.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Ghost OS takes photos for your ChatGPT questions.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

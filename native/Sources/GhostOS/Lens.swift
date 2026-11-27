@@ -1,97 +1,94 @@
 // What Ghost OS shows on the lens, and how the touchpad (and later the R1 ring) moves through it.
 //
-// Two main screens, like pages:  WELCOME (time, date, weather)  ⇅  APPS (the menu).
-//   Welcome: swipe down → Apps, tap → AI conversations. Swipe up: nothing (0.5.0). It opened the glasses' notification
-//   list, but the SDK does that through Even AI, which took over the lens. Notifications still pop up by themselves.
-//   Apps: swipe = move ▶, swipe up at the top → Welcome, tap = open.
-//   Inside an app: double tap = back to Apps.  On Apps: double tap = Welcome.
-//   HOLD anywhere (glasses long_press, ring hold) = the AI layer on top of everything; release / tap = back.
-//   The AI is meant to become the "admin" that can open apps and change settings. Now: the layer only.
+// Screens:  WELCOME → APPS (Documents, ChatGPT, Settings) → a document / a chat / settings.
+// Gestures (G2, Mentra SDK + our fork): swipe_down = next / down, swipe_up = previous / up, single_tap = open /
+// select, double_tap = back, long_press = the reading menu (your ">>" markers; in a chat: newest message).
 //
-// G2 gestures (Mentra SDK, our fork): single_tap, double_tap, swipe_up, swipe_down, long_press, long_press_release,
-// plus foreground_enter / foreground_exit / system_exit when the glasses' own system takes or gives back the screen.
-// R1 ring (not tested yet, no ring): "hold" among others.
-// Text is kept short (few lines) so the glasses never scroll the box themselves.
+// TWO LAYOUTS (0.9.0). The G2 is only fast when existing text boxes change their TEXT; a page rebuild doesn't
+// erase removed boxes, and only a full page reset (SDK fork ghost.10, a short blink) really clears the lens.
+//   HOME: status strip (clock picture + date, weather icon picture, weather text) + a 5-line body.
+//         Welcome, Apps, Settings, Glasses info, the Documents and ChatGPT lists. Moving here = text updates only.
+//   FULL: head line + 8-line text, for reading a document or a chat. Opening / closing one = one page reset.
+//         In SCROLL mode the text box itself takes the touches, so the glasses scroll it smoothly by themselves
+//         and only tell Ghost when you swipe past an end (then the next part is loaded).
+// G2 picture rule: width must be a multiple of 8 (76 / 84 px were rejected, error 5).
 import Foundation
 import UIKit
 
 @MainActor
 final class Lens {
     private unowned let glasses: Glasses
+    private var library: Library { glasses.library }
 
-    private enum Screen: Equatable {
-        case welcome
-        case apps
-        case glassesInfo
-        case message(title: String, body: String)
-        case ai
-        case aiChats
+    enum Screen: Equatable {
+        case welcome, apps, settings, glassesInfo, docs, chats
+        case reader(String), convo(String)
+
+        var key: String {
+            switch self {
+            case .welcome: "welcome"
+            case .apps: "apps"
+            case .settings: "settings"
+            case .glassesInfo: "glasses"
+            case .docs: "docs"
+            case .chats: "chats"
+            case let .reader(id): "reader:" + id
+            case let .convo(id): "convo:" + id
+            }
+        }
+        var isFull: Bool {
+            switch self { case .reader, .convo: true; default: false }
+        }
     }
 
-    private struct Item {
-        /// Also the id in the glasses' system menu ("ghost.<id>"); nil = only in Ghost's Apps list.
-        let id: String?
-        /// Name in the glasses' system menu (max 15 characters).
-        let menuName: String?
-        let title: () -> String
-        let open: () -> Void
-    }
+    private enum Layout { case home, full }
 
-    private var screen: Screen = .welcome
-    /// Where the AI layer returns to.
-    private var beforeAI: Screen = .welcome
-    private var cursor = 0
-    /// First app shown in the 5-line Apps list (it scrolls when there are more apps).
-    private var listTop = 0
+    /// A list shown in the body (or the reading menu over a document).
+    private struct ListItem { let label: String; let act: () -> Void }
+    private struct Menu { let title: String; let items: [ListItem]; var sel: Int }
+
+    private var stack: [Screen] = [.welcome]
+    private var screen: Screen { stack.last ?? .welcome }
+    private var sel: [String: Int] = [:]
+    private var listTop: [String: Int] = [:]
+    private var menu: Menu?
+    private var layout: Layout = .home
+    private var switching = false
     private var active = false
     private var clockTimer: Timer?
     private var shownMinute = ""
     private var weather: WeatherNow?
     private var weatherFetched: Date?
     private let sender = SceneSender()
+    private var text: TextView?
+
+    // Geometry
+    private static let homeBodyLines = 5
+    private static let homeWrapW = 516
+    private static let fullLines = 8
+    private static let fullWrapW = 540
+    /// One scroll part: what a single text update can hold (the G2 refuses > 999 bytes).
+    private static let scrollBytes = 950
 
     init(glasses: Glasses) {
         self.glasses = glasses
     }
 
-    private lazy var items: [Item] = [
-        Item(id: "reader", menuName: "Reader", title: { "Reader  (soon)" }, open: { [unowned self] in
-            show(.message(title: "READER", body: "Your documents come here next."))
-        }),
-        Item(id: "chatgpt", menuName: "ChatGPT", title: { "ChatGPT  (soon)" }, open: { [unowned self] in
-            show(.message(title: "CHATGPT", body: "Chat with photos comes after the reader."))
-        }),
-        Item(id: nil, menuName: nil, title: { [unowned self] in "Notifications: \(glasses.notificationsOn ? "on" : "off")" }, open: { [unowned self] in
-            glasses.notificationsOn.toggle()
-            glasses.applyNotifications()
-            render()
-        }),
-        Item(id: "glasses", menuName: "Glasses info", title: { "Glasses info" }, open: { [unowned self] in show(.glassesInfo) }),
-        Item(id: nil, menuName: nil, title: { "Note on dashboard" }, open: { [unowned self] in
-            glasses.setDashboardNote("Ghost OS  \(Self.clock())")
-            show(.message(title: "DASHBOARD", body: "Note sent to the glasses' own dashboard\n(the time / date screen). Look there."))
-        }),
-    ]
-
-    /// Entries for the glasses' own system menu (dashboard app list): Ghost first, then the apps.
-    /// Sent at every connect. Package names are "ghost.<id>".
+    /// Entries for the glasses' own system menu (dashboard app list). Package names are "ghost.<id>".
     var systemMenu: [(name: String, packageName: String)] {
-        [("Ghost", "ghost.home")] + items.compactMap { item in
-            guard let id = item.id, let name = item.menuName else { return nil }
-            return (name, "ghost.\(id)")
-        }
+        [("Ghost", "ghost.home"), ("Documents", "ghost.docs"), ("ChatGPT", "ghost.chats"), ("Settings", "ghost.settings")]
     }
 
-    /// The glasses' system menu picked one of our entries.
     func openFromSystemMenu(_ packageName: String) {
         active = true
-        let id = packageName.replacingOccurrences(of: "ghost.", with: "")
-        if let index = items.firstIndex(where: { $0.id == id }) {
-            cursor = index
-            items[index].open()
-        } else {
-            show(.welcome)
+        switch packageName {
+        case "ghost.docs": stack = [.welcome, .apps, .docs]
+        case "ghost.chats": stack = [.welcome, .apps, .chats]
+        case "ghost.settings": stack = [.welcome, .apps, .settings]
+        default: stack = [.welcome]
         }
+        menu = nil
+        refresh()
     }
 
     // MARK: lifecycle
@@ -101,12 +98,15 @@ final class Lens {
 
     func start() {
         active = true
+        stack = [.welcome]
+        menu = nil
+        text = nil
+        layout = .home      // a new connection starts with a fresh page in the home layout
+        switching = false
         sender.invalidate()
-        screen = .welcome
         render()
         refreshWeather()
         clockTimer?.invalidate()
-        // Checks every second; the lens text only changes when the minute changes.
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -120,66 +120,323 @@ final class Lens {
 
     /// Phone button "Show Ghost on glasses".
     func goHome() {
-        show(.welcome)
+        stack = [.welcome]
+        menu = nil
+        refresh()
+    }
+
+    /// The phone added / removed something, or a chat changed (convoId). A message sent from the phone opens on
+    /// the lens only from Welcome, Apps or the ChatGPT screens (never in the middle of a document).
+    func libraryChanged(convoId: String?, fromPhone: Bool) {
+        guard active else { return }
+        if let id = convoId, let c = library.convo(id), c.pending, fromPhone, screen != .convo(id) {
+            switch screen {
+            case .welcome, .apps, .chats, .convo:
+                if case .convo = screen { stack.removeLast() }
+                menu = nil
+                stack.append(.convo(id))
+                refresh()
+                return
+            default: break
+            }
+        }
+        // drop screens of things that were deleted
+        stack = stack.filter {
+            switch $0 {
+            case let .reader(id): library.doc(id) != nil
+            case let .convo(id): library.convo(id) != nil
+            default: true
+            }
+        }
+        if stack.isEmpty { stack = [.welcome] }
+        refresh()
     }
 
     // MARK: input
 
     func handle(gesture: String) {
-        guard active else { return }
-
-        // The AI layer works the same everywhere.
-        if gesture == "long_press" || gesture == "hold" {
-            if screen != .ai { beforeAI = screen }
-            show(.ai)
-            return
-        }
-        if screen == .ai {
-            if ["long_press_release", "single_tap", "double_tap"].contains(gesture) { show(beforeAI) }
-            return
-        }
-
-        switch (screen, gesture) {
-        case (.welcome, "swipe_down"):
-            show(.apps)
-        case (.welcome, "single_tap"):
-            show(.aiChats)
-
-        case (.aiChats, "double_tap"), (.aiChats, "single_tap"):
-            show(.welcome)
-
-        case (.apps, "swipe_down"):
-            cursor = min(cursor + 1, items.count - 1)
+        guard active, !switching else { return }
+        let action: String
+        switch gesture {
+        case "swipe_down": action = "down"
+        case "swipe_up": action = "up"
+        case "single_tap": action = "select"
+        case "double_tap": action = "back"
+        case "long_press": action = "hold"
+        case "foreground_enter":
+            // Our screen is back after the system took it: one content update revives the page if needed.
+            sender.nudge(layout == .full ? "head" : "wtext")
             render()
-        case (.apps, "swipe_up"):
-            if cursor == 0 { show(.welcome) } else { cursor -= 1; render() }
-        case (.apps, "single_tap"):
-            items[cursor].open()
-        case (.apps, "double_tap"):
-            show(.welcome)
-
-        case (.glassesInfo, "single_tap"):
-            render()   // refresh
-        case (.message, "single_tap"):
-            show(.apps)
-        case (_, "double_tap"):
-            show(.apps)
-
-        case (_, "foreground_enter"):
-            // Our screen is back after the system took it. Don't repaint from scratch (that rebuilds the
-            // page = load animation + more system_exit); one content update revives the page if needed.
-            sender.nudge("head")
-            render()
-        case (_, "system_exit"):
+            return
+        case "system_exit":
             recoverAfterSystemExit()
+            return
+        default: return
+        }
+
+        if var m = menu {
+            switch action {
+            case "down": m.sel = (m.sel + 1) % max(1, m.items.count); menu = m; render()
+            case "up": m.sel = (m.sel - 1 + m.items.count) % max(1, m.items.count); menu = m; render()
+            case "select": menu = nil; m.items[safe: m.sel]?.act(); refresh()
+            case "back", "hold": menu = nil; refresh()
+            default: break
+            }
+            return
+        }
+
+        switch screen {
+        case .welcome:
+            if action == "down" || action == "select" { push(.apps) }
+        case .reader, .convo:
+            textAction(action)
         default:
-            break
+            listAction(action)
         }
     }
 
-    // The G2 firmware sometimes closes our screen by itself (`system_exit`, no touch; Mentra's G2 driver notes it
-    // "spams systemExit"). The SDK then only marks the page dead, so we draw again, which recreates it.
-    // Guard: one redraw per 1.5 s, and stop after 5 exits in 30 s (then the next gesture brings Ghost back).
+    private func push(_ s: Screen) { stack.append(s); refresh() }
+    private func pop() {
+        if stack.count > 1 { stack.removeLast() }
+        refresh()
+    }
+
+    // MARK: lists (Apps, Settings, Documents, ChatGPT)
+
+    private func items(for s: Screen) -> [ListItem] {
+        switch s {
+        case .apps:
+            return [
+                ListItem(label: "Documents") { [unowned self] in push(.docs) },
+                ListItem(label: "ChatGPT") { [unowned self] in push(.chats) },
+                ListItem(label: "Settings") { [unowned self] in push(.settings) },
+            ]
+        case .settings:
+            let scroll = glasses.readMode == "scroll"
+            return [
+                ListItem(label: "Notifications: " + (glasses.notificationsOn ? "ON" : "OFF")) { [unowned self] in
+                    glasses.notificationsOn.toggle()
+                    glasses.applyNotifications()
+                    render()
+                },
+                ListItem(label: "Reading: " + (scroll ? "SCROLL" : "PAGES")) { [unowned self] in
+                    glasses.readMode = scroll ? "page" : "scroll"
+                    text = nil
+                    render()
+                },
+                ListItem(label: "Text size: NORMAL  (smaller: soon)") {},
+                ListItem(label: "Glasses info") { [unowned self] in push(.glassesInfo) },
+            ]
+        case .docs:
+            if library.docs.isEmpty { return [ListItem(label: "(add .pdf .txt .md files in the Ghost OS app)") {}] }
+            return library.docs.map { d in ListItem(label: d.name) { [unowned self] in push(.reader(d.id)) } }
+        case .chats:
+            if library.convos.isEmpty { return [ListItem(label: "(chat with ChatGPT in the Ghost OS app)") {}] }
+            return library.convos.map { c in
+                ListItem(label: (c.pending ? "… " : "") + c.title) { [unowned self] in push(.convo(c.id)) }
+            }
+        default:
+            return []
+        }
+    }
+
+    private func listAction(_ action: String) {
+        let list = items(for: screen)
+        let k = screen.key
+        var s = min(sel[k] ?? 0, max(0, list.count - 1))
+        switch action {
+        case "down":
+            s = min(s + 1, max(0, list.count - 1))
+        case "up":
+            if s == 0 { pop(); return }   // up at the top = back (Apps → Welcome)
+            s -= 1
+        case "select":
+            if screen == .glassesInfo { render(); return }   // refresh
+            sel[k] = s
+            list[safe: s]?.act()
+            return
+        case "back":
+            pop(); return
+        default:
+            return
+        }
+        sel[k] = s
+        render()
+    }
+
+    /// Lines of a list with the ▶ cursor, scrolled so the cursor is visible (▲ / ▼ = more above / below).
+    private func listLines(_ labels: [String], key: String, sel s: Int, visible: Int, width: Int) -> [String] {
+        var top = listTop[key] ?? 0
+        if s < top { top = s }
+        if s >= top + visible { top = s - visible + 1 }
+        top = max(0, min(top, max(0, labels.count - visible)))
+        listTop[key] = top
+        return labels.indices.dropFirst(top).prefix(visible).map { i in
+            var mark = ""
+            if i == top && top > 0 { mark = "  ▲" }
+            if i == top + visible - 1 && i < labels.count - 1 { mark = "  ▼" }
+            return Glyph.fit((i == s ? "▶ " : "    ") + labels[i], width - Glyph.width(mark)) + mark
+        }
+    }
+
+    // MARK: reading (documents and chats)
+
+    /// A document or a chat laid out in lines for the FULL layout.
+    private final class TextView {
+        let screen: Screen
+        var version = ""
+        var lines: [String] = []
+        var pages: [Int] = [0]
+        var jumps: [(label: String, line: Int)] = []
+        var newest = 0
+        var top = 0
+        var lastPart = Date.distantPast
+        init(screen: Screen) { self.screen = screen }
+    }
+
+    private var scrollMode: Bool { glasses.readMode == "scroll" }
+
+    /// The current document / chat, built (again) when it or the reading mode changed.
+    private func currentText() -> TextView? {
+        let s = screen
+        let mode = glasses.readMode
+        switch s {
+        case let .reader(id):
+            guard let doc = library.doc(id) else { return nil }
+            let version = "\(mode)|\(doc.blocks.count)"
+            if let t = text, t.screen == s, t.version == version { return t }
+            let t = TextView(screen: s)
+            t.version = version
+            let l = DocParser.layout(doc) { Glyph.wrap($0, maxW: Self.fullWrapW) }
+            t.lines = l.lines
+            t.pages = Paging.paginate(l.lines, per: Self.fullLines, headings: l.heads.map(\.line))
+            t.jumps = l.heads.filter { $0.h == DocParser.markerHeading }.map { ("» " + $0.t, $0.line) }
+            t.top = Paging.lineAt(l.lines, char: doc.at)
+            if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
+            text = t
+            return t
+        case let .convo(id):
+            guard let c = library.convo(id) else { return nil }
+            let version = "\(mode)|\(c.turns.count)|\(c.pending)|\(c.error)"
+            if let t = text, t.screen == s, t.version == version { return t }
+            let reopened = text?.screen != s
+            let t = TextView(screen: s)
+            t.version = version
+            var lines: [String] = []
+            var heads: [Int] = []
+            func block(_ label: String, _ body: String) {
+                if !lines.isEmpty { lines.append("") }
+                heads.append(lines.count)
+                lines.append(label)
+                lines += Glyph.wrap(body, maxW: Self.fullWrapW)
+            }
+            for (i, turn) in c.turns.enumerated() {
+                if i == c.turns.count - 1 { t.newest = lines.count + (lines.isEmpty ? 0 : 1) }
+                let n = turn.images.count
+                let you = n > 0 ? "YOU  (\(n) photo\(n > 1 ? "s" : ""))" : "YOU"
+                block(turn.role == "user" ? you : "CHATGPT", turn.role == "user" ? turn.content : plainText(turn.content))
+            }
+            if c.pending { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("CHATGPT", "Thinking...") }
+            if !c.error.isEmpty { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("NO ANSWER", c.error + "\n\nTap: try again") }
+            t.lines = lines
+            t.pages = Paging.paginate(lines, per: Self.fullLines, headings: heads)
+            // Opens at the newest message, and shows each new message when it arrives (also after a mode change).
+            _ = reopened
+            t.top = t.newest
+            if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
+            text = t
+            return t
+        default:
+            return nil
+        }
+    }
+
+    private func partEnd(_ t: TextView, from: Int) -> Int {
+        var end = from, n = 0
+        while end < t.lines.count {
+            let b = t.lines[end].utf8.count + 1
+            if n + b > Self.scrollBytes { break }
+            n += b
+            end += 1
+        }
+        return max(end, min(from + 1, t.lines.count))
+    }
+
+    private func partBefore(_ t: TextView, line: Int) -> Int {
+        var from = min(line, t.lines.count), n = 0
+        while from > 0 {
+            let b = t.lines[from - 1].utf8.count + 1
+            if n + b > Self.scrollBytes { break }
+            n += b
+            from -= 1
+        }
+        return from
+    }
+
+    private func atEnd(_ t: TextView) -> Bool {
+        scrollMode ? partEnd(t, from: t.top) >= t.lines.count : Paging.pageOf(t.pages, line: t.top) >= t.pages.count - 1
+    }
+
+    private func moved(_ t: TextView) {
+        if case let .reader(id) = t.screen { library.setPlace(id, at: Paging.charAt(t.lines, line: t.top)) }
+        render()
+    }
+
+    private func textAction(_ action: String) {
+        guard let t = currentText() else { pop(); return }
+        if action == "back" { pop(); return }
+        if action == "hold" { openReadingMenu(t); return }
+        let endAction = { [unowned self] in
+            if case let .convo(id) = t.screen, let c = library.convo(id), !c.error.isEmpty { library.retry(id) }
+        }
+        if !scrollMode {
+            let p = Paging.pageOf(t.pages, line: t.top)
+            switch action {
+            case "down": if p < t.pages.count - 1 { t.top = t.pages[p + 1]; moved(t) }
+            case "up": if p > 0 { t.top = t.pages[p - 1]; moved(t) }
+            case "select": if atEnd(t) { endAction() } else { t.top = t.pages[p + 1]; moved(t) }
+            default: break
+            }
+            return
+        }
+        // Scroll: the glasses scroll by themselves and only tell us when you swipe past an end.
+        // One swipe can report the end twice: ignore repeats right after a new part was loaded.
+        if (action == "down" || action == "up") && Date().timeIntervalSince(t.lastPart) < 0.7 { return }
+        let load = { [unowned self] (line: Int) in t.top = line; t.lastPart = Date(); moved(t) }
+        switch action {
+        case "down": if !atEnd(t) { load(max(t.top + 1, partEnd(t, from: t.top) - 2)) }   // keep 2 lines of context
+        case "up": if t.top > 0 { load(partBefore(t, line: t.top + 2)) }
+        case "select": if atEnd(t) { endAction() } else { load(max(t.top + 1, partEnd(t, from: t.top) - 2)) }
+        default: break
+        }
+    }
+
+    /// Long press while reading: your ">>" markers (a chat: newest message). The cursor starts at where you are.
+    private func openReadingMenu(_ t: TextView) {
+        var items: [ListItem] = []
+        var title = "READING"
+        if case .convo = t.screen {
+            title = "CHAT"
+            items.append(ListItem(label: "Newest message") { [unowned self] in
+                t.top = scrollMode ? t.newest : t.pages[Paging.pageOf(t.pages, line: t.newest)]
+                moved(t)
+            })
+        }
+        var s = 0
+        for j in t.jumps {
+            items.append(ListItem(label: j.label) { [unowned self] in
+                t.top = scrollMode ? j.line : t.pages[Paging.pageOf(t.pages, line: j.line)]
+                moved(t)
+            })
+            if j.line <= t.top { s = items.count - 1 }
+        }
+        if items.isEmpty { items.append(ListItem(label: "(no \">>\" lines in this file)") {}) }
+        menu = Menu(title: title, items: items, sel: s)
+        render()
+    }
+
+    // The G2 firmware sometimes closes our screen by itself (`system_exit`). The SDK only marks the page dead,
+    // so we draw again, which recreates it. Guard: one redraw per 1.5 s, and stop after 5 exits in 30 s.
     private var recentExits: [Date] = []
     private var recoverTask: Task<Void, Never>?
 
@@ -193,9 +450,9 @@ final class Lens {
         recoverTask?.cancel()
         recoverTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self, !Task.isCancelled, self.active else { return }
+            guard let self, !Task.isCancelled, self.active, !self.switching else { return }
             self.glasses.note("lens: nudge after system_exit")
-            self.sender.nudge("head")   // content update only; the SDK rebuilds a dead page ONCE by itself
+            self.sender.nudge(self.layout == .full ? "head" : "wtext")
             self.render()
         }
     }
@@ -210,7 +467,7 @@ final class Lens {
                 let w = try await WeatherService.fetch()
                 let changed = w != weather
                 weather = w
-                if changed && screen == .welcome { render() }
+                if changed && layout == .home { render() }
             } catch {
                 glasses.note("weather failed: \(error.localizedDescription)")
                 weatherFetched = nil
@@ -220,62 +477,94 @@ final class Lens {
 
     // MARK: drawing
 
-    private func show(_ s: Screen) {
-        screen = s
-        render()
-    }
-
     private func tick() {
         guard active else { return }
         refreshWeather()
-        if Self.clock() != shownMinute { render() }   // once a minute (no seconds: each clock picture takes ~1-3 s)
+        if Self.clock() != shownMinute { render() }   // once a minute (each clock picture takes ~1-3 s)
+    }
+
+    /// Show the current screen; switches layout (one page reset) when needed.
+    private func refresh() {
+        guard active else { return }
+        let need: Layout = screen.isFull ? .full : .home
+        if !screen.isFull { text = nil }
+        guard need != layout else { render(); return }
+        guard !switching else { return }
+        switching = true
+        layout = need
+        let capture = (need == .full && scrollMode) ? "text" : nil
+        glasses.note("lens: layout \(need == .full ? "full" : "home")\(capture != nil ? " (scroll)" : "")")
+        Task {
+            await glasses.sdk.ghostResetPage(captureElementId: capture)
+            sender.invalidate()
+            switching = false
+            // the screen may have changed while the page was reset
+            if (screen.isFull ? Layout.full : .home) != layout { refresh() } else { render() }
+        }
     }
 
     private func render() {
-        guard active else { return }
-        guard let frame = sender.diff(elements(for: screen)) else { return }
+        guard active, !switching else { return }
+        guard let frame = sender.diff(elements()) else { return }
         let ids = frame.elements.compactMap { $0["id"] as? String }.joined(separator: ",")
-        LogFile.append("scene \(screen): [\(ids)]" + (frame.removed.isEmpty ? "" : " removed \(frame.removed)") + (frame.replay ? " REPLAY" : ""))
+        LogFile.append("scene \(screen.key): [\(ids)]" + (frame.removed.isEmpty ? "" : " removed \(frame.removed)") + (frame.replay ? " REPLAY" : ""))
         glasses.sdk.displayScene(appId: "ghost", elements: frame.elements, removed: frame.removed, replay: frame.replay)
     }
 
-    // ONE FIXED LAYOUT (0.7.2). The G2 is only fast when existing boxes change their TEXT. Adding/removing boxes
-    // (a page rebuild) redraws the whole page slowly, and a rebuild does NOT erase removed boxes (0.7.0/0.7.1: Welcome
-    // stayed visible under Apps); only a full page shutdown clears, with the load animation. So the boxes never change:
-    //   top strip (always there, like a phone status bar): clock picture (time + date), weather icon picture,
-    //            weather text.
-    //   body:    what the screen is about (Welcome: quick info; Apps: the list; ...), max 5 lines.
-    //   frame:   full-screen rounded border, no text.
-    // A swipe = one text update. Only the clock picture is resent, once a minute.
-    // G2 picture rule found 2026-11-27: width must be a multiple of 8 (76 and 84 px wide were rejected, error 5).
-    private func elements(for screen: Screen) -> [LensElement] {
+    private func elements() -> [LensElement] {
         let clock = Self.clock()
         shownMinute = clock
-        let g2 = glasses.info.battery.map { "\($0)%" + (glasses.info.charging ? "+" : "") } ?? "?"
+        return layout == .full ? fullElements(clock: clock) : homeElements(clock: clock)
+    }
 
-        let body: [String]
+    /// FULL layout: head line + 8 lines of text (Pages), or a long part the glasses scroll themselves (Scroll).
+    private func fullElements(clock: String) -> [LensElement] {
+        var head = ""
+        var body = ""
+        if let m = menu {
+            head = Glyph.spread(m.title, clock, Self.fullWrapW)
+            body = listLines(m.items.map(\.label), key: "menu", sel: m.sel, visible: Self.fullLines, width: Self.fullWrapW)
+                .joined(separator: "\n")
+        } else if let t = currentText() {
+            let title: String
+            switch t.screen {
+            case let .reader(id): title = library.doc(id)?.name ?? ""
+            case let .convo(id): title = library.convo(id)?.title ?? ""
+            default: title = ""
+            }
+            let pos: String
+            if scrollMode {
+                t.top = min(t.top, max(0, t.lines.count - 1))
+                body = t.lines.isEmpty ? "" : t.lines[t.top ..< partEnd(t, from: t.top)].joined(separator: "\n")
+                pos = "\(t.lines.isEmpty ? 0 : Int((Double(t.top) / Double(t.lines.count) * 100).rounded()))%"
+            } else {
+                let p = Paging.pageOf(t.pages, line: t.top)
+                let from = min(t.pages[p], t.lines.count)
+                let to = min(p + 1 < t.pages.count ? t.pages[p + 1] : t.lines.count, from + Self.fullLines)
+                body = t.lines[from ..< max(from, to)].joined(separator: "\n")
+                pos = "\(p + 1)/\(t.pages.count)"
+            }
+            head = Glyph.spread(title, "\(pos)  \(clock)", Self.fullWrapW)
+            body = body.replacingOccurrences(of: "\\n+$", with: "", options: .regularExpression)
+        }
+        return [
+            .text("head", 0, 0, 576, 40, head.isEmpty ? " " : head),
+            .text("text", 0, 40, 576, 248, body.isEmpty ? " " : body),
+        ]
+    }
+
+    /// HOME layout: status strip (always the same boxes) + a 5-line body that changes with the screen.
+    private func homeElements(clock: String) -> [LensElement] {
+        let g2 = glasses.info.battery.map { "\($0)%" + (glasses.info.charging ? "+" : "") } ?? "?"
+        var body: [String]
         switch screen {
         case .welcome:
             body = [
                 "GLASSES \(g2)        PHONE \(Self.phoneBattery())",
                 "NOTIFICATIONS " + (glasses.notificationsOn ? "ON" : "OFF"),
                 "",
-                "TAP: AI      ▼ APPS               GHOST \(ghostVersion)",
+                "▼ APPS                                GHOST \(ghostVersion)",
             ]
-        case .apps:
-            // 5 lines visible; with more apps the list scrolls with the ▶ (▲ / ▼ mark more above / below).
-            let visible = 5
-            if cursor < listTop { listTop = cursor }
-            if cursor >= listTop + visible { listTop = cursor - visible + 1 }
-            listTop = max(0, min(listTop, max(0, items.count - visible)))
-            body = items.indices.dropFirst(listTop).prefix(visible).map { i in
-                var line = (i == cursor ? "▶ " : "    ") + items[i].title().uppercased()
-                if i == listTop && listTop > 0 { line += "   ▲" }
-                if i == listTop + visible - 1 && i < items.count - 1 { line += "   ▼" }
-                return line
-            }
-        case .aiChats:
-            body = ["AI CONVERSATIONS", "No conversations yet.", "Hold anywhere to talk to the AI (soon).", "", "TAP: BACK"]
         case .glassesInfo:
             let i = glasses.info
             body = [
@@ -285,10 +574,11 @@ final class Lens {
                 "",
                 "TAP: REFRESH   DOUBLE TAP: BACK",
             ]
-        case let .message(title, text):
-            body = [title, text, "", "TAP: BACK"]
-        case .ai:
-            body = ["AI  > LISTENING_", "(the AI comes soon)", "", "RELEASE OR TAP: BACK"]
+        default:
+            let list = items(for: screen)
+            let k = screen.key
+            let s = min(sel[k] ?? 0, max(0, list.count - 1))
+            body = listLines(list.map(\.label), key: k, sel: s, visible: Self.homeBodyLines, width: Self.homeWrapW)
         }
 
         let date = Self.date()
@@ -326,16 +616,14 @@ final class Lens {
         return f.string(from: Date())
     }
 
-    static func seconds() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "ss"
-        return f.string(from: Date())
-    }
-
     static func date() -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
         f.dateFormat = "EEE d MMM"
         return f.string(from: Date()).uppercased()
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
