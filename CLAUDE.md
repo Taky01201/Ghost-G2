@@ -491,3 +491,25 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   box, one page reset); the next touch only wakes. Not while a prompt is being written.
 - ChatGPT file attachments (phone 📎): PDF / txt / md → ChatFile(name, text ≤ 60 000 chars) on the Turn; sent with
   the message (last 6 messages; older = names only); glasses show "YOU (1 file)".
+
+### 0.25.1: auto display off never triggers in documents (Taki: "in documents it is always on").
+
+## PLAN FOR 2026-11-29 (from Taki's Plan.txt, refreshed 2026-11-28). Done already: keyboard, photos+files, AI companion.
+1. TO-DO LIST app (Apps → To-do): items on the phone (also editable in the phone app), on the lens a list with
+   tap = done/undone. Add by the universal keyboard (glasses keyboard → TYPE ON PHONE, hold = voice dictation) and by
+   the 4-tap Ghost AI (new tool add_todo / complete_todo, e.g. "put milk on my to-do list"). Easy.
+2. MAPS with a route + minimap: Google Maps / Apple Maps do NOT let other apps read their active route (no API). So:
+   our own navigation with Apple MapKit on the phone (MKDirections: walking / transit / driving), destination typed or
+   said in GhostProject (or the Ghost AI), live GPS (location permission), on the lens: next turn + distance in text
+   (instant) and a small minimap picture (≤200x100, refreshed every ~10-20 s; pictures are slow over Bluetooth).
+   Medium-big. Ask Taki: walking/transit first?
+3. BKK / BudapestGO: BudapestGO has no public app API, but BKK's FUTÁR open data does (OpenTripPlanner trip planning,
+   real-time departures; needs a free BKK API key Taki registers at opendata.bkk.hu). On the lens: the trip as steps
+   (walk to X → M2 from Y at 14:03, 3 stops → ...), live next departures at the stop, then the walking part via #2.
+   Medium-big; needs the key first.
+4. YouTube Music control from the glasses while away with AirPods: NOT possible from an iPhone app — iOS gives apps
+   no control over another app's playback (only Apple Music via MPMusicPlayerController; Spotify has its own API).
+   Options to offer: (a) if he switches to Spotify → full control (play/pause/next, now playing on the lens) via the
+   Spotify iOS SDK / Web API; (b) YouTube Music playing on the PC → Ghost PC media keys over Tailscale (only at home
+   PC); (c) the AirPods' own controls. Tell him straight before building anything.
+5. Later: camera control.

@@ -1177,7 +1177,8 @@ final class Lens {
         guard active else { return }
         refreshWeather()
         let off = glasses.displayOff
-        if off > 0, !asleep, !switching, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
+        let reading: Bool = { if case .reader = screen { return true } else { return false } }()   // documents stay on (Taki)
+        if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
             glasses.note("lens: display off after \(off) s")
             refresh()
