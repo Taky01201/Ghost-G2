@@ -6,6 +6,14 @@
     <string>Ghost OS</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Ghost OS connects to your Even G2 glasses over Bluetooth.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Ghost OS shows your next events on the glasses' Welcome screen.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Ghost OS shows your next events on the glasses' Welcome screen.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Ghost OS turns what you say to the glasses into text for Claude.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Ghost OS listens to your voice prompts.</string>
     <key>NSCameraUsageDescription</key>
     <string>Ghost OS takes photos for your ChatGPT questions.</string>
     <key>NSAppTransportSecurity</key>

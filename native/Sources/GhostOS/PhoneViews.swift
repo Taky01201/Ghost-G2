@@ -9,6 +9,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
+            RemoteTab().tabItem { Label("Remote", systemImage: "hand.tap") }
             GlassesTab().tabItem { Label("Glasses", systemImage: "eyeglasses") }
             DocumentsTab().tabItem { Label("Documents", systemImage: "doc.text") }
             ChatsTab().tabItem { Label("ChatGPT", systemImage: "bubble.left.and.bubble.right") }
@@ -16,8 +17,46 @@ struct ContentView: View {
         }
         .environmentObject(glasses.library)
         .environmentObject(glasses.computers)
+        // Typing a prompt for the lens: opens by itself when the glasses ask for text (tap at the end of a Claude chat).
+        .sheet(isPresented: Binding(get: { glasses.compose?.mode == .phone },
+                                    set: { if !$0, glasses.compose?.mode == .phone { glasses.cancelCompose() } })) {
+            ComposeSheet().environmentObject(glasses)
+        }
     }
 }
+
+struct ComposeSheet: View {
+    @EnvironmentObject var glasses: Glasses
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Shows live on the glasses. Send here, or tap on the glasses.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                TextField("Prompt", text: Binding(get: { glasses.compose?.text ?? "" },
+                                                  set: { glasses.compose?.text = $0 }), axis: .vertical)
+                    .lineLimit(3 ... 12)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(glasses.compose?.title ?? "Prompt")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { glasses.cancelCompose() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { glasses.lens.sendCompose() }
+                        .disabled((glasses.compose?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 
 // MARK: Glasses
 
@@ -344,6 +383,16 @@ struct SettingsTab: View {
                     Text("Computers")
                 } footer: {
                     Text("Open Ghost PC on the computer: it shows its Tailscale address and a 6-digit code. Tailscale must be on, on the computer and on this iPhone. On the glasses: Apps → PC.")
+                }
+                Section {
+                    Picker("Voice language", selection: Binding(get: { SpeechInput.language }, set: { SpeechInput.language = $0; check = "" })) {
+                        Text("English").tag("en-US")
+                        Text("Magyar").tag("hu-HU")
+                    }
+                } header: {
+                    Text("Voice")
+                } footer: {
+                    Text("Hold on the glasses (in a Claude chat) and speak; the iPhone turns it into text.")
                 }
                 Section {
                     SecureField("OpenAI API key (sk-...)", text: $key)

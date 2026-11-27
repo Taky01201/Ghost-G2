@@ -33,7 +33,7 @@ public sealed class GhostConfig
 
 public sealed class GhostState
 {
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.0";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -121,7 +121,7 @@ public sealed class GhostServer
     {
         new("trading", "TradingBuddy", TradingModule.Status()),
         new("files", "Files", "coming soon"),
-        new("claude", "Claude", "coming soon"),
+        new("claude", "Claude", ClaudeModule.Status()),
     };
 
     public async Task StartAsync()
@@ -168,6 +168,32 @@ public sealed class GhostServer
                 if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
                 state.LastSeen[device.Name] = DateTime.UtcNow;
                 return Results.Json(TradingModule.Snapshot());
+            });
+
+            app.MapGet("/claude/sessions", (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                state.LastSeen[device.Name] = DateTime.UtcNow;
+                return Results.Json(new { sessions = ClaudeModule.Sessions() });
+            });
+
+            app.MapGet("/claude/messages", (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                state.LastSeen[device.Name] = DateTime.UtcNow;
+                int.TryParse(ctx.Request.Query["since"], out var since);
+                return Results.Json(ClaudeModule.Messages(ctx.Request.Query["id"].ToString(), since));
+            });
+
+            app.MapPost("/claude/send", async (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(ctx.Request.Body) ?? new();
+                var error = ClaudeModule.Send(body.GetValueOrDefault("id") ?? "", body.GetValueOrDefault("text") ?? "");
+                return error == null ? Results.Json(new { ok = true }) : Results.Json(new { error }, statusCode: 409);
             });
 
             await app.StartAsync();

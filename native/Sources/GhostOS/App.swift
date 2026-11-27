@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.12.1"
+let ghostVersion = "0.16.0"
 
 @main
 struct GhostOSApp: App {
@@ -30,6 +30,13 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     let library = Library()
     /// Computers running Ghost PC, over Tailscale.
     let computers = Computers()
+    /// The next events from the iPhone's calendars (Welcome screen).
+    let calendar = CalendarFeed()
+    /// A prompt being written for the lens (voice or phone keyboard); see Compose.swift.
+    @Published var compose: Compose? {
+        didSet { if compose != oldValue { lens.composeChanged() } }
+    }
+    private let speech = SpeechInput()
 
     @Published var found: [Device] = []
     @Published var status = "Not connected" {
@@ -68,6 +75,15 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         super.init()
         sdk.delegate = self
         computers.onChange = { [weak self] in self?.lens.computersChanged() }
+        calendar.onChange = { [weak self] in self?.lens.computersChanged() }
+        calendar.requestAccess()
+        PhoneNotify.ask()
+        speech.onText = { [weak self] t in self?.compose?.text = t }
+        speech.onError = { [weak self] e in
+            self?.note("voice: " + e)
+            self?.compose?.listening = false
+            self?.compose?.text = e
+        }
         library.onChange = { [weak self] convoId, fromPhone in
             self?.lens.libraryChanged(convoId: convoId, fromPhone: fromPhone)
         }
@@ -180,6 +196,35 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     /// Text under the header of the glasses' own dashboard (the time/date/battery screen). Session only.
     func setDashboardNote(_ text: String) {
         Task { await sdk.setDashboardContent(text) }
+    }
+
+    // MARK: voice (G2 microphone → speech recognition)
+
+    func startListening() {
+        guard compose != nil else { return }
+        compose?.listening = true
+        sdk.setMicState(enabled: true, useGlassesMic: true)
+        speech.start()
+        note("voice: listening (\(SpeechInput.language))")
+    }
+
+    func stopListening() {
+        guard compose?.listening == true else { return }
+        compose?.listening = false
+        sdk.setMicState(enabled: false)
+        speech.stop()
+    }
+
+    func cancelCompose() {
+        if compose?.listening == true {
+            sdk.setMicState(enabled: false)
+            speech.cancel()
+        }
+        compose = nil
+    }
+
+    func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didReceiveMicPcm event: MicPcmEvent) {
+        speech.append(event.pcm)
     }
 
     func note(_ s: String) {

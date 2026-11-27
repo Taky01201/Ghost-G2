@@ -23,6 +23,8 @@ final class Lens {
     enum Screen: Equatable {
         case welcome, apps, settings, glassesInfo, docs, chats, pcs
         case reader(String), convo(String), pc(String), trading(String)
+        /// Claude on a computer: its conversations (pc), one conversation (pc, session).
+        case claudes(String), claude(String, String)
 
         var key: String {
             switch self {
@@ -35,12 +37,14 @@ final class Lens {
             case .pcs: "pcs"
             case let .pc(id): "pc:" + id
             case let .trading(id): "trading:" + id
+            case let .claudes(id): "claudes:" + id
+            case let .claude(pc, s): "claude:" + pc + ":" + s
             case let .reader(id): "reader:" + id
             case let .convo(id): "convo:" + id
             }
         }
         var isFull: Bool {
-            switch self { case .reader, .convo, .trading: true; default: false }
+            switch self { case .reader, .convo, .trading, .claude: true; default: false }
         }
     }
 
@@ -50,7 +54,7 @@ final class Lens {
     private func layoutFor(_ s: Screen) -> Layout {
         switch s {
         case .trading: .split
-        case .reader, .convo: .full
+        case .reader, .convo, .claude: .full
         default: .home
         }
     }
@@ -175,6 +179,7 @@ final class Lens {
         case "single_tap": action = "select"
         case "double_tap": action = "back"
         case "long_press": action = "hold"
+        case "long_press_release": action = "release"
         case "foreground_enter":
             // Our screen is back after the system took it: one content update revives the page if needed.
             sender.nudge(layout == .home ? "wtext" : "head")
@@ -185,6 +190,8 @@ final class Lens {
             return
         default: return
         }
+
+        if glasses.compose != nil { composeAction(action, gesture: gesture); return }
 
         if var m = menu {
             switch action {
@@ -257,12 +264,20 @@ final class Lens {
                 let on = pcs.online[c.id] == true
                 return ListItem(label: c.name.uppercased() + "     " + (on ? "CONNECTED" : "waiting...")) { [unowned self] in push(.pc(c.id)) }
             }
+        case let .claudes(pc):
+            let list = glasses.computers.claudeSessions
+            if list.isEmpty { return [ListItem(label: "(loading Claude conversations...)") {}] }
+            return list.map { s in
+                let label = (s.busy ? "● " : "") + s.title + (s.project.map { "  · " + $0 } ?? "")
+                return ListItem(label: label) { [unowned self] in push(.claude(pc, s.id)) }
+            }
         case let .pc(id):
             let pcs = glasses.computers
             guard pcs.online[id] == true else { return [] }
             return (pcs.modules[id] ?? []).map { m in
                 ListItem(label: m.title + (m.status.isEmpty ? "" : "   (" + m.status + ")")) { [unowned self] in
                     if m.id == "trading" { push(.trading(id)) }
+                    if m.id == "claude" { push(.claudes(id)) }
                 }
             }
         default:
@@ -274,7 +289,7 @@ final class Lens {
     func computersChanged() {
         guard active else { return }
         switch screen {
-        case .pcs, .pc, .trading: render()
+        case .welcome, .pcs, .pc, .trading, .claudes, .claude: render()
         default: break
         }
     }
@@ -353,6 +368,36 @@ final class Lens {
             if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
             text = t
             return t
+        case .claude:
+            let pcs = glasses.computers
+            let version = "\(mode)|\(pcs.claudeMessages.count)|\(pcs.claudeRunning)|\(pcs.claudeError ?? "")"
+            if let t = text, t.screen == s, t.version == version { return t }
+            let t = TextView(screen: s)
+            t.version = version
+            var lines: [String] = []
+            var heads: [Int] = []
+            func block(_ label: String?, _ body: String) {
+                if !lines.isEmpty { lines.append("") }
+                if let label { heads.append(lines.count); lines.append(label) }
+                lines += Glyph.wrap(body, maxW: Self.fullWrapW)
+            }
+            for (i, m) in pcs.claudeMessages.enumerated() {
+                if i == pcs.claudeMessages.count - 1 { t.newest = lines.count + (lines.isEmpty ? 0 : 1) }
+                switch m.role {
+                case "user": block("YOU", m.text)
+                case "tool": block(nil, m.text)
+                default: block("CLAUDE", plainText(m.text))
+                }
+            }
+            if pcs.claudeRunning { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("CLAUDE", "Working...") }
+            if let e = pcs.claudeError { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("NOT SENT", e) }
+            if lines.isEmpty { lines = ["Loading the conversation..."] }
+            t.lines = lines
+            t.pages = Paging.paginate(lines, per: Self.fullLines, headings: heads)
+            t.top = t.newest
+            if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
+            text = t
+            return t
         case let .convo(id):
             guard let c = library.convo(id) else { return nil }
             let version = "\(mode)|\(c.turns.count)|\(c.pending)|\(c.error)"
@@ -423,6 +468,10 @@ final class Lens {
     private func textAction(_ action: String) {
         guard let t = currentText() else { pop(); return }
         if action == "back" { pop(); return }
+        if case let .claude(pc, session) = t.screen {
+            if action == "hold" { startCompose(.voice, pc: pc, session: session); return }
+            if action == "select" && atEnd(t) { startCompose(.phone, pc: pc, session: session); return }
+        }
         if action == "hold" { openReadingMenu(t); return }
         let endAction = { [unowned self] in
             if case let .convo(id) = t.screen, let c = library.convo(id), !c.error.isEmpty { library.retry(id) }
@@ -446,6 +495,55 @@ final class Lens {
         case "up": if t.top > 0 { load(partBefore(t, line: t.top + 2)) }
         case "select": if atEnd(t) { endAction() } else { load(max(t.top + 1, partEnd(t, from: t.top) - 2)) }
         default: break
+        }
+    }
+
+    // MARK: writing a prompt (voice / phone keyboard)
+
+    private func startCompose(_ mode: Compose.Mode, pc: String, session: String) {
+        let title = glasses.computers.claudeSessions.first { $0.id == session }?.title ?? "Claude"
+        glasses.compose = Compose(title: title, mode: mode, pc: pc, session: session)
+        if mode == .voice { glasses.startListening() } else { PhoneNotify.typePrompt(title) }
+        render()
+    }
+
+    /// The phone keyboard or the speech recognizer changed the text.
+    func composeChanged() {
+        guard active else { return }
+        render()
+    }
+
+    private func composeAction(_ action: String, gesture: String) {
+        guard var c = glasses.compose else { return }
+        switch action {
+        case "hold":
+            c.mode = .voice
+            glasses.compose = c
+            glasses.startListening()
+        case "release":
+            glasses.stopListening()
+        case "select":
+            if c.listening { glasses.stopListening() } else { sendCompose() }
+        case "back":
+            glasses.cancelCompose()
+        default:
+            break
+        }
+        render()
+    }
+
+    /// Send what was written to Claude on that computer; the answer appears in the conversation.
+    func sendCompose() {
+        guard let c = glasses.compose else { return }
+        let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        glasses.cancelCompose()
+        Task {
+            if let error = await glasses.computers.sendClaude(pc: c.pc, session: c.session, text: text) {
+                glasses.computers.claudeError = error
+            }
+            self.text = nil
+            render()
         }
     }
 
@@ -518,7 +616,10 @@ final class Lens {
     private func tick() {
         guard active else { return }
         refreshWeather()
-        if Self.clock() != shownMinute { render() }   // once a minute (each clock picture takes ~1-3 s)
+        if Self.clock() != shownMinute {   // once a minute (each clock picture takes ~1-3 s)
+            glasses.calendar.reload()
+            render()
+        }
     }
 
     /// Show the current screen; switches layout (one page reset) when needed.
@@ -527,6 +628,11 @@ final class Lens {
         let need = layoutFor(screen)
         if !screen.isFull { text = nil }
         if case let .trading(id) = screen { glasses.computers.watchTrading(id) } else { glasses.computers.watchTrading(nil) }
+        switch screen {
+        case let .claudes(pc): glasses.computers.watchClaude(pc: pc, session: nil)
+        case let .claude(pc, s): glasses.computers.watchClaude(pc: pc, session: s)
+        default: glasses.computers.watchClaude(pc: nil, session: nil)
+        }
         guard need != layout else { render(); return }
         guard !switching else { return }
         switching = true
@@ -564,7 +670,13 @@ final class Lens {
     private func fullElements(clock: String) -> [LensElement] {
         var head = ""
         var body = ""
-        if let m = menu {
+        if let c = glasses.compose {
+            head = Glyph.spread("PROMPT → " + c.title, clock, Self.fullWrapW)
+            let wrapped = Glyph.wrap(c.text.isEmpty ? (c.mode == .voice ? "(speak now)" : "(type on your phone)") : c.text,
+                                     maxW: Self.fullWrapW)
+            let status = c.listening ? "LISTENING...   RELEASE / TAP: STOP" : "TAP: SEND   HOLD: SPEAK   DOUBLE TAP: CANCEL"
+            body = (wrapped.suffix(Self.fullLines - 2) + ["", status]).joined(separator: "\n")
+        } else if let m = menu {
             head = Glyph.spread(m.title, clock, Self.fullWrapW)
             body = listLines(m.items.map(\.label), key: "menu", sel: m.sel, visible: Self.fullLines, width: Self.fullWrapW)
                 .joined(separator: "\n")
@@ -573,6 +685,10 @@ final class Lens {
             switch t.screen {
             case let .reader(id): title = library.doc(id)?.name ?? ""
             case let .convo(id): title = library.convo(id)?.title ?? ""
+            case let .claude(pc, s):
+                let c = glasses.computers
+                title = "CLAUDE · " + (c.claudeSessions.first { $0.id == s }?.title ?? c.computer(pc)?.name ?? "")
+                    + (c.claudeBusy ? " ●" : "")
             default: title = ""
             }
             let pos: String
@@ -713,12 +829,19 @@ final class Lens {
         var body: [String]
         switch screen {
         case .welcome:
-            body = [
-                "GLASSES \(g2)        PHONE \(Self.phoneBattery())",
-                "NOTIFICATIONS " + (glasses.notificationsOn ? "ON" : "OFF"),
-                "",
-                "▼ APPS                                GHOST \(ghostVersion)",
-            ]
+            // Left: batteries. Right: the computers reachable over Tailscale right now (Ghost PC answering).
+            // (A notifications window isn't possible: iOS gives notification content only to the glasses.)
+            let pcs = glasses.computers
+            let online = pcs.list.filter { pcs.online[$0.id] == true }.map { $0.name.uppercased() }
+            let tailscale = "TAILSCALE: " + (online.isEmpty ? "NO PC" : online.joined(separator: ", "))
+            // Left: the next calendar events. Right: Tailscale, glasses, phone (Taki, 2026-11-27).
+            let right = [Glyph.fit(tailscale, 220), "GLASSES \(g2)", "PHONE \(Self.phoneBattery())"]
+            let events = glasses.calendar.lines(max: 3)
+            body = (0 ..< 3).map { i in
+                let left = Glyph.fit(i < events.count ? events[i] : "", Self.homeWrapW - 236)
+                return Glyph.spread(left.isEmpty ? " " : left, right[i], Self.homeWrapW)
+            }
+            body += ["", "▼ APPS"]
         case let .pc(id) where glasses.computers.online[id] != true:
             let name = glasses.computers.computer(id)?.name.uppercased() ?? "PC"
             body = [
@@ -755,11 +878,17 @@ final class Lens {
             if let s = w.sunset { extra.append("SUNSET \(s)") }
             if !extra.isEmpty { weatherLines.append(extra.joined(separator: "  ")) }
         }
+        // "GHOST <version>" in the top right corner of Welcome (the frame box's own first line, pushed right).
+        var corner = " "
+        if screen == .welcome {
+            let v = "GHOST \(ghostVersion)"
+            corner = String(repeating: " ", count: max(1, (560 - Glyph.width(v)) / max(1, Glyph.width(" ")))) + v
+        }
         return [
-            LensElement.text("main", 0, 0, 576, 288, " ").withBorder(2, radius: 12),
+            LensElement.text("main", 0, 0, 576, 288, corner).withBorder(2, radius: 12),
             .image("clock", 16, 12, 200, 100, key: clock + date, png: LensArt.clock(clock, date: date, w: 200, h: 100)),
-            .image("wicon", 228, 24, 72, 64, key: icon.key, png: icon.png),
-            .text("wtext", 308, 12, 258, 104, weatherLines.joined(separator: "\n")),
+            .image("wicon", 228, 32, 72, 64, key: icon.key, png: icon.png),
+            .text("wtext", 308, 34, 258, 92, weatherLines.joined(separator: "\n")),
             .text("body", 16, 124, 544, 156, body.joined(separator: "\n")),
         ]
     }

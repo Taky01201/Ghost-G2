@@ -93,6 +93,20 @@ struct TradingSnapshot: Decodable, Equatable {
     var card: Card?
 }
 
+struct ClaudeSession: Decodable, Equatable {
+    var id: String
+    var title: String
+    var project: String?
+    var updated: String?
+    var busy: Bool
+    var count: Int
+}
+
+struct ClaudeMsg: Decodable, Equatable {
+    var role: String   // user | assistant | tool
+    var text: String
+}
+
 @MainActor
 final class Computers: ObservableObject {
     @Published private(set) var list: [Computer] = []
@@ -106,6 +120,15 @@ final class Computers: ObservableObject {
     @Published private(set) var tradingError: String?
     private var tradingTask: Task<Void, Never>?
     private var tradingFor: String?
+
+    /// Claude (Ghost PC's Claude module): the session list of one computer, or one conversation, while open on the lens.
+    @Published private(set) var claudeSessions: [ClaudeSession] = []
+    @Published private(set) var claudeMessages: [ClaudeMsg] = []
+    @Published private(set) var claudeBusy = false
+    @Published private(set) var claudeRunning = false
+    @Published var claudeError: String?
+    private var claudeTask: Task<Void, Never>?
+    private var claudeFor: String?
 
     private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("computers.json")
@@ -165,6 +188,83 @@ final class Computers: ObservableObject {
     }
 
     func computer(_ id: String) -> Computer? { list.first { $0.id == id } }
+
+    /// Watch Claude on a computer: the session list (session nil) or one conversation. nil pc = stop.
+    func watchClaude(pc: String?, session: String?) {
+        let key = pc.map { $0 + "|" + (session ?? "") }
+        guard key != claudeFor else { return }
+        claudeFor = key
+        claudeTask?.cancel()
+        claudeMessages = []
+        claudeError = nil
+        claudeBusy = false
+        claudeRunning = false
+        guard let pc else { return }
+        claudeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let session { await self?.pollClaude(pc, session) } else { await self?.pollSessions(pc) }
+                try? await Task.sleep(nanoseconds: session == nil ? 3_000_000_000 : 1_500_000_000)
+            }
+        }
+    }
+
+    private func get(_ c: Computer, _ path: String) async -> [String: Any]? {
+        guard let u = url(c, path) else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 6)
+        req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private func pollSessions(_ pc: String) async {
+        guard let c = computer(pc), let json = await get(c, "claude/sessions"),
+              let raw = json["sessions"], let data = try? JSONSerialization.data(withJSONObject: raw),
+              let list = try? JSONDecoder().decode([ClaudeSession].self, from: data) else { return }
+        if list != claudeSessions { claudeSessions = list; onChange() }
+    }
+
+    private func pollClaude(_ pc: String, _ session: String) async {
+        let key = pc + "|" + session
+        guard let c = computer(pc),
+              let json = await get(c, "claude/messages?id=\(session)&since=\(claudeMessages.count)"),
+              claudeFor == key else { return }
+        let count = json["count"] as? Int ?? 0
+        var changed = false
+        if count < claudeMessages.count { claudeMessages = []; changed = true }   // the file was replaced
+        if let raw = json["messages"], let data = try? JSONSerialization.data(withJSONObject: raw),
+           let more = try? JSONDecoder().decode([ClaudeMsg].self, from: data), !more.isEmpty {
+            claudeMessages += more
+            changed = true
+        }
+        let busy = json["busy"] as? Bool ?? false
+        let running = json["running"] as? Bool ?? false
+        let error = json["error"] as? String
+        if busy != claudeBusy || running != claudeRunning || (error != nil && error != claudeError) {
+            claudeBusy = busy
+            claudeRunning = running
+            if let error { claudeError = error }
+            changed = true
+        }
+        if changed { onChange() }
+    }
+
+    /// Send a prompt into a Claude conversation on that computer. Returns an error text, or nil.
+    func sendClaude(pc: String, session: String, text: String) async -> String? {
+        guard let c = computer(pc), let u = url(c, "claude/send") else { return "Computer not found." }
+        var req = URLRequest(url: u, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": session, "text": text])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if (resp as? HTTPURLResponse)?.statusCode == 200 { claudeError = nil; claudeRunning = true; onChange(); return nil }
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return json?["error"] as? String ?? "Ghost PC refused it."
+        } catch {
+            return "\(c.name) not reachable."
+        }
+    }
 
     /// Poll a computer's TradingBuddy module every second while its screen is open on the lens (nil = stop).
     func watchTrading(_ id: String?) {
