@@ -265,10 +265,67 @@ everywhere, no Even app). Decisions and findings:
     in WSL (app id on the phone: XTL-8T6ZQNBGKQ.com.taky.ghostos, container access works, Documents access doesn't).
     Auto-reconnect on app start ✅ (twice). Status no longer flips to "Not connected" while connecting ✅.
     Every install closes the app → glasses drop to their dashboard: normal for dev installs.
-    The firmware sometimes sends `system_exit` by itself (seen 2 s after connecting): the SDK only marks the page dead,
-    so Ghost redraws after 1.5 s (max 5 per 30 s). NOT yet seen firing; check the log for "redraw after system_exit".
-  - Proposed next order (Taki to confirm): Ghost home screen + gesture menu → port reader, then ChatGPT + photos →
-    voice (hold + talk) → TradingBuddy on the lens → SideStore when he says so.
-  - Open: Mentra SDK sends usage analytics to Mentra by default and checks core.mentraglass.com for updates;
-    offered to switch off (`MentraBluetoothSDK(configuration: .init(analytics: .disabled))`), Taki hasn't decided.
+    The firmware sends `system_exit` (see the 0.4.x notes below for what it really means).
+  - Analytics: switched OFF in 0.2.0 (Taki's choice). The SDK still checks Mentra's server for a newer SDK version.
   - Install expires after 7 days (free Apple ID): rerun `xtool dev` in `native`. SideStore not set up (Taki: not yet).
+  - If an install ends at "[Installing] 100%" WITHOUT "[Verifying] 100%", the phone kept the OLD version (happened
+    twice; phone probably locked). Unlock and run `xtool dev` again; check the version in the app title / on the lens.
+
+### Ghost OS versions 0.2.0 → 0.4.2 (2026-11-27 night), ALL tested by Taki on the real G2
+- `ghostVersion` in App.swift is shown on the lens, in the phone title and in the log ("app start 0.4.2"). Bump on
+  every install (Taki asked, so he can see an update arrived).
+- Taki's SDK fork: https://github.com/Taky01201/mentra-bluetooth-sdk-ios (PUBLIC; GitHub forks can't be private,
+  Taki agreed: only Mentra's Apache code + our changes). Branch `ghost`, tags `3.5.0-dev.1545.ghost.N`, local clone
+  `C:\Claude\EvenRealitiesG2\mentra-bluetooth-sdk-ios`. Package.swift pins the tag. After changing the pin:
+  `swift package update` AND `rm -rf .build/out` (stale build cache otherwise fails on attdet.c). The gh token on this
+  PC can't create repos/forks (Taki forked in the browser), but can push to the fork. Fork changes:
+  - ghost.1: public `setDashboardMenu` / `setCalendarEvents`, `DashboardMenuItem` / `CalendarEvent`; menu items also
+    send "name" (the G2 driver reads "name", Mentra sent only "title", so every item was dropped).
+  - ghost.2: double tap no longer toggles Mentra's dashboard view (opt-in `double_tap_dashboard`). It made Ghost
+    vanish/blink on every double tap.
+  - ghost.3: G2 long press (event 9) / release (10) reported as `long_press` / `long_press_release` (were dropped).
+    UNVERIFIED that hold works: in the 0.4.2 log a `long_press` arrived once (02:17:44), but the AI layer wasn't checked.
+  - ghost.4: public `displayScene(appId:elements:removed:replay:)` (positioned text / rect / image elements).
+  - ghost.5: bordered scene boxes get border colour 15 (was 0 = invisible frame). Frame visibility not confirmed yet.
+- G2 system menu (dashboard app list, `setDashboardMenu`): Ghost / Reader / ChatGPT / Glasses info are sent at every
+  connect ("system menu sent" in the log); picking one arrives as `.raw("miniapp_selected", packageName)`. Taki
+  hasn't found/used that list yet. The tap-and-hold menu (display off / brightness / close) is the firmware's own:
+  NO way to add items (no SDK/protocol support). Max 9 own items, names max 15 chars, built-in Notification first.
+- Notifications on the lens: WORK ✅ (Taki saw them). Ghost can't read their content (iOS ANCS goes to the glasses;
+  the glasses don't send it back). `showNotificationsPanel()` opens the glasses' own latest-notifications list.
+- Weather: Open-Meteo, fixed Budapest coordinates (no GPS sent), icons = SF Symbols drawn on the phone.
+- 0.3.0: Welcome ⇅ Apps pages, AI layer on hold (placeholder), weather. 0.4.x: drawn as scenes (Scene.swift,
+  LensArt.swift): seven-segment clock picture, frame, battery icon, techy style; Taki likes the LOOK.
+- Taki's design wishes (keep): Welcome = big digital clock on the left (only lit segments, seconds smaller), date,
+  weather on the right with an icon by condition, notifications box with a bell in the corner; battery icon + % top
+  right; NO brackets, NO "::", NO "://", NO "01 02" numbering; a frame around both pages; no load animation and no
+  blink when switching pages (or a scroll instead); Welcome: tap = AI conversations (top-left "AI ◀ TAP"), swipe up =
+  latest notifications, swipe down = Apps; hold anywhere (glasses or ring) = AI "admin" over everything.
+
+### 0.4.2 is BROKEN on the glasses (Taki 2026-11-27 03:00: "freezes, bugs, lags, black (transparent) screens …
+### but looks cool"). Last version that worked well: 0.2.x (one plain text wall). NOT fixed yet, Taki: plan only.
+Log 02:43–02:44 (since 0.4.2 started):
+- Disconnects: connected 02:43:05, DISCONNECTED 02:43:16 (11 s later); reconnect took 17 s (normally 2 s);
+  disconnected again 02:44:41.
+- `system_exit` ×2 right after connecting, and after page switches.
+- Lag/freeze: double_tap ×5 + single_tap in 8 s (02:43:54–02:44:02) with no visible reaction.
+- Black/transparent screens; `foreground_enter`/`exit` flapping after the notifications list.
+Likely causes (to verify, not proven):
+1. TOO MUCH BLUETOOTH TRAFFIC. Per-second "secs" updates (and the SDK resends every text update 1 + EVEN_HUB_RESEND_COUNT
+   times), pictures every minute (clock 200x100), and on EVERY page switch 3 pictures re-uploaded (blank ↔ clock/
+   icon/bell). Pictures go one at a time with an ack each; text updates wait behind them → gestures seem dead, and
+   the link probably drops (the disconnects).
+2. Page rebuilds: the first scene (replay) builds 6 text + 4 image containers at once; any structural change rebuilds
+   the whole page = firmware load animation + `system_exit`. The SDK revives a dead page only on non-blank content.
+3. Ghost's own system_exit handling caused a repaint loop in 0.4.1 (fixed to a "nudge" in 0.4.2, not verified).
+Plan (in this order; ask Taki before starting):
+1. Measure first: feed the SDK's own log (`didLog` delegate) into ghost-log.txt (filtered: "G2:" lines like page
+   rebuild, image send/ack, reconcile), so we see every rebuild, picture upload time and the disconnect reason.
+2. Cut traffic: drop per-second seconds (or only while nothing else is pending); no pictures on page switches
+   (pictures stay put, or Apps reuses the same pictures); clock picture at most once a minute; check whether
+   RESEND_COUNT can be lowered for our scenes.
+3. Build the page ONCE per connection, then content-only updates; never replay except after a real reconnect.
+4. If scenes stay unstable: fall back to 0.2.x-style text wall for navigation and add pictures only on Welcome.
+5. Then the rest: AI conversations content, hold → AI verified, ring.
+  - Proposed order after that (Taki to confirm): port reader, then ChatGPT + photos → voice (hold + talk) →
+    TradingBuddy on the lens → SideStore when he says so.

@@ -11,8 +11,9 @@ let package = Package(
         .library(name: "GhostOS", targets: ["GhostOS"]),
     ],
     dependencies: [
-        // Pinned on purpose: these are dev builds, a newer one may change the API.
-        .package(url: "https://github.com/Mentra-Community/mentra-bluetooth-sdk-ios.git", exact: "3.5.0-dev.1545"),
+        // Taki's fork of Mentra's SDK (public, Apache 2.0): 3.5.0-dev.1545 + public G2 system menu / calendar API, double tap no longer toggles the dashboard, long press / release reported, public displayScene, visible scene borders
+        // (branch `ghost`). Pinned on purpose: these are dev builds, a newer one may change the API.
+        .package(url: "https://github.com/Taky01201/mentra-bluetooth-sdk-ios.git", exact: "3.5.0-dev.1545.ghost.5"),
     ],
     targets: [
         .target(

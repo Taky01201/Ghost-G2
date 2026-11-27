@@ -4,6 +4,10 @@
 import MentraBluetoothSDK
 import SwiftUI
 
+/// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
+/// Bump on every install.
+let ghostVersion = "0.4.2"
+
 @main
 struct GhostOSApp: App {
     @StateObject private var glasses = Glasses()
@@ -54,7 +58,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     override init() {
         super.init()
         sdk.delegate = self
-        note("app start, remembered glasses: \(savedGlassesName ?? "none")")
+        note("app start \(ghostVersion), remembered glasses: \(savedGlassesName ?? "none")")
         autoReconnect()
     }
 
@@ -129,6 +133,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
 
     /// Puts text on the lens (one full-screen text box drawn by the glasses' own font).
     func show(_ text: String) {
+        lens.invalidate()   // plain text replaces Ghost's scene; the next lens draw repaints it all
         Task {
             do { try await sdk.displayText(text) } catch { note("display failed: \(error)") }
         }
@@ -143,6 +148,19 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             note("notifications \(notificationsOn ? "on" : "off"): \(sdk.getNativeNotificationStatus().state)")
         } catch {
             note("notifications failed: \(error)")
+        }
+    }
+
+    /// Puts Ghost's apps into the glasses' own system menu (needs our SDK fork, see Package.swift).
+    func sendSystemMenu() {
+        let entries = lens.systemMenu
+        Task {
+            do {
+                try await sdk.setDashboardMenu(entries.map { DashboardMenuItem(title: $0.name, packageName: $0.packageName) })
+                note("system menu sent: \(entries.map(\.name).joined(separator: ", "))")
+            } catch {
+                note("system menu failed: \(error)")
+            }
         }
     }
 
@@ -171,6 +189,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             status = "Connected" + (battery.level.map { ", battery \($0)%" } ?? "") + (ready ? "" : " (starting...)")
             if ready && !wasReady {
                 applyNotifications()
+                sendSystemMenu()
                 lens.start()
             }
         } else {
@@ -188,6 +207,11 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             lens.handle(gesture: name)
         case let .buttonPress(press):
             lastGesture = "button \(press)"
+        case let .raw(name, values) where name == "miniapp_selected":
+            if let packageName = values["packageName"] as? String {
+                lastGesture = "system menu: \(packageName)"
+                lens.openFromSystemMenu(packageName)
+            }
         default:
             break
         }
@@ -228,7 +252,7 @@ struct ContentView: View {
                     Button("Disconnect", role: .destructive) { glasses.disconnect() }
                 }
                 Section("Lens") {
-                    Button("Show Ghost home on glasses") { glasses.lens.goHome() }
+                    Button("Show Ghost on glasses") { glasses.lens.goHome() }
                     Toggle("iPhone notifications on the glasses", isOn: $glasses.notificationsOn)
                         .onChange(of: glasses.notificationsOn) { glasses.applyNotifications() }
                     TextField("Text for the lens", text: $text)
@@ -241,7 +265,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationTitle("Ghost OS")
+            .navigationTitle("Ghost OS \(ghostVersion)")
         }
     }
 }
