@@ -1,7 +1,8 @@
 // What Ghost OS shows on the lens, and how the touchpad (and later the R1 ring) moves through it.
 //
 // Two main screens, like pages:  WELCOME (time, date, weather)  ⇅  APPS (the menu).
-//   Welcome: swipe down → Apps, tap → AI conversations, swipe up → the glasses' own latest-notifications list.
+//   Welcome: swipe down → Apps, tap → AI conversations. Swipe up: nothing (0.5.0). It opened the glasses' notification
+//   list, but the SDK does that through Even AI, which took over the lens. Notifications still pop up by themselves.
 //   Apps: swipe = move ▶, swipe up at the top → Welcome, tap = open.
 //   Inside an app: double tap = back to Apps.  On Apps: double tap = Welcome.
 //   HOLD anywhere (glasses long_press, ring hold) = the AI layer on top of everything; release / tap = back.
@@ -12,6 +13,7 @@
 // R1 ring (not tested yet, no ring): "hold" among others.
 // Text is kept short (few lines) so the glasses never scroll the box themselves.
 import Foundation
+import UIKit
 
 @MainActor
 final class Lens {
@@ -39,6 +41,8 @@ final class Lens {
     /// Where the AI layer returns to.
     private var beforeAI: Screen = .welcome
     private var cursor = 0
+    /// First app shown in the 5-line Apps list (it scrolls when there are more apps).
+    private var listTop = 0
     private var active = false
     private var clockTimer: Timer?
     private var shownMinute = ""
@@ -102,7 +106,7 @@ final class Lens {
         render()
         refreshWeather()
         clockTimer?.invalidate()
-        // Every second: the welcome screen shows seconds (only that small text box is resent).
+        // Checks every second; the lens text only changes when the minute changes.
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -140,10 +144,6 @@ final class Lens {
             show(.apps)
         case (.welcome, "single_tap"):
             show(.aiChats)
-        case (.welcome, "swipe_up"):
-            // The glasses' own list of the latest notifications (Ghost can't read them itself).
-            glasses.sdk.showNotificationsPanel()
-            glasses.note("lens: opened the glasses' notifications list")
 
         case (.aiChats, "double_tap"), (.aiChats, "single_tap"):
             show(.welcome)
@@ -228,100 +228,96 @@ final class Lens {
     private func tick() {
         guard active else { return }
         refreshWeather()
-        if screen == .welcome {
-            render()   // diff: only "secs" changes, plus the clock picture once a minute
-        } else if Self.clock() != shownMinute {
-            render()   // headers show HH:mm
-        }
+        if Self.clock() != shownMinute { render() }   // once a minute (no seconds: each clock picture takes ~1-3 s)
     }
 
     private func render() {
         guard active else { return }
         guard let frame = sender.diff(elements(for: screen)) else { return }
+        let ids = frame.elements.compactMap { $0["id"] as? String }.joined(separator: ",")
+        LogFile.append("scene \(screen): [\(ids)]" + (frame.removed.isEmpty ? "" : " removed \(frame.removed)") + (frame.replay ? " REPLAY" : ""))
         glasses.sdk.displayScene(appId: "ghost", elements: frame.elements, removed: frame.removed, replay: frame.replay)
     }
 
-    // ONE FIXED LAYOUT for every screen (576 x 288). Switching screens only changes contents (text, pictures),
-    // never which boxes exist or where: adding/removing/moving a box makes the SDK rebuild the whole G2 page,
-    // which plays the firmware's load animation and fires system_exit (the blinking, 2026-11-27).
-    // Unused boxes get empty text (invisible) / a black picture. Borders can't be switched per screen either
-    // (a restyle is a rebuild), so only the outer frame has one.
-    // G2 budget: 6 text boxes + 4 pictures, all used:
-    //   main   full screen, rounded frame; the body text of every screen except Welcome
-    //   head   top left        foot  bottom line        secs  seconds beside the clock
-    //   wtext  weather text    notif notifications text
-    //   clock  big clock + date   wicon weather icon   bell  🔔   batt  battery icon + %
-    private struct Slots {
-        var main = "", head = "", foot = "", secs = "", wtext = "", notif = ""
-        var clock: (key: String, png: String)? = nil
-        var wicon: (key: String, png: String)? = nil
-        var bell = false
-    }
-
+    // ONE FIXED LAYOUT (0.7.2). The G2 is only fast when existing boxes change their TEXT. Adding/removing boxes
+    // (a page rebuild) redraws the whole page slowly, and a rebuild does NOT erase removed boxes (0.7.0/0.7.1: Welcome
+    // stayed visible under Apps); only a full page shutdown clears, with the load animation. So the boxes never change:
+    //   top strip (always there, like a phone status bar): clock picture (time + date), weather icon picture,
+    //            weather text.
+    //   body:    what the screen is about (Welcome: quick info; Apps: the list; ...), max 5 lines.
+    //   frame:   full-screen rounded border, no text.
+    // A swipe = one text update. Only the clock picture is resent, once a minute.
+    // G2 picture rule found 2026-11-27: width must be a multiple of 8 (76 and 84 px wide were rejected, error 5).
     private func elements(for screen: Screen) -> [LensElement] {
         let clock = Self.clock()
         shownMinute = clock
-        var s = Slots()
-        // Body text sits inside the frame, under the head line.
-        func body(_ lines: [String]) -> String { "\n" + lines.joined(separator: "\n") }
+        let g2 = glasses.info.battery.map { "\($0)%" + (glasses.info.charging ? "+" : "") } ?? "?"
 
+        let body: [String]
         switch screen {
         case .welcome:
-            let date = Self.date()
-            s.head = "AI  ◀ TAP"
-            s.clock = (clock + date, LensArt.clock(clock, date: date, w: 200, h: 100))
-            s.secs = Self.seconds()
-            if let w = weather {
-                s.wicon = (w.symbol, LensArt.symbol(w.symbol, w: 84, h: 70))
-                s.wtext = "\(w.temperature)°C\n\(w.summary.uppercased())\n\(w.low)° / \(w.high)°"
-            } else {
-                s.wtext = "weather\nloading..."
-            }
-            s.bell = true
-            s.notif = "NOTIFICATIONS\nswipe up: latest"
-            s.foot = "▼ APPS                              GHOST \(ghostVersion)"
+            body = [
+                "GLASSES \(g2)        PHONE \(Self.phoneBattery())",
+                "NOTIFICATIONS " + (glasses.notificationsOn ? "ON" : "OFF"),
+                "",
+                "TAP: AI      ▼ APPS               GHOST \(ghostVersion)",
+            ]
         case .apps:
-            s.head = "APPS   \(clock)"
-            s.main = body(items.enumerated().map { i, item in (i == cursor ? "▶ " : "    ") + item.title().uppercased() })
+            // 5 lines visible; with more apps the list scrolls with the ▶ (▲ / ▼ mark more above / below).
+            let visible = 5
+            if cursor < listTop { listTop = cursor }
+            if cursor >= listTop + visible { listTop = cursor - visible + 1 }
+            listTop = max(0, min(listTop, max(0, items.count - visible)))
+            body = items.indices.dropFirst(listTop).prefix(visible).map { i in
+                var line = (i == cursor ? "▶ " : "    ") + items[i].title().uppercased()
+                if i == listTop && listTop > 0 { line += "   ▲" }
+                if i == listTop + visible - 1 && i < items.count - 1 { line += "   ▼" }
+                return line
+            }
         case .aiChats:
-            s.head = "AI CONVERSATIONS   \(clock)"
-            s.main = body(["", "No conversations yet.", "", "Hold anywhere to talk to the AI", "(the AI comes soon).", "", "TAP: BACK"])
+            body = ["AI CONVERSATIONS", "No conversations yet.", "Hold anywhere to talk to the AI (soon).", "", "TAP: BACK"]
         case .glassesInfo:
             let i = glasses.info
-            s.head = "GLASSES   \(clock)"
-            s.main = body([
-                "> BATTERY   " + (i.battery.map { "\($0)%" } ?? "?") + (i.charging ? "  (CHARGING)" : ""),
-                "> NAME      " + (i.name ?? "?"),
-                "> FIRMWARE  " + (i.firmware ?? "?"),
+            body = [
+                "BATTERY   " + (i.battery.map { "\($0)%" } ?? "?") + (i.charging ? "  (CHARGING)" : ""),
+                "NAME      " + (i.name ?? "?"),
+                "FIRMWARE  " + (i.firmware ?? "?"),
                 "",
                 "TAP: REFRESH   DOUBLE TAP: BACK",
-            ])
+            ]
         case let .message(title, text):
-            s.head = "\(title)   \(clock)"
-            s.main = body(["> " + text, "", "TAP: BACK"])
+            body = [title, text, "", "TAP: BACK"]
         case .ai:
-            s.head = "AI   \(clock)"
-            s.main = body(["> LISTENING_", "", "(the AI comes soon)", "", "RELEASE OR TAP: BACK"])
+            body = ["AI  > LISTENING_", "(the AI comes soon)", "", "RELEASE OR TAP: BACK"]
         }
 
-        let blankClock = ("blank", LensArt.blank(w: 200, h: 100))
-        let blankIcon = ("blank", LensArt.blank(w: 84, h: 70))
-        let level = glasses.info.battery
-        let charging = glasses.info.charging
+        let date = Self.date()
+        var weatherLines = ["WEATHER", "LOADING..."]
+        var icon = (key: "blank", png: LensArt.blank(w: 72, h: 64))
+        if let w = weather {
+            icon = (w.symbol, LensArt.symbol(w.symbol, w: 72, h: 64))
+            weatherLines = ["\(w.temperature)°C  \(w.summary.uppercased())", "\(w.low)° / \(w.high)°"]
+            var extra: [String] = []
+            if let r = w.rainChance { extra.append("RAIN \(r)%") }
+            if let s = w.sunset { extra.append("SUNSET \(s)") }
+            if !extra.isEmpty { weatherLines.append(extra.joined(separator: "  ")) }
+        }
         return [
-            .text("main", 0, 0, 576, 288, s.main).withBorder(2, radius: 12),
-            .text("head", 16, 4, 380, 40, s.head),
-            .text("secs", 222, 84, 64, 40, s.secs),
-            .text("wtext", 392, 48, 174, 96, s.wtext),
-            .text("notif", 344, 152, 222, 80, s.notif),
-            .text("foot", 16, 240, 544, 40, s.foot),
-            .image("clock", 20, 48, 200, 100, key: (s.clock ?? blankClock).0, png: (s.clock ?? blankClock).1),
-            .image("wicon", 300, 50, 84, 70, key: (s.wicon ?? blankIcon).0, png: (s.wicon ?? blankIcon).1),
-            .image("bell", 304, 156, 32, 32, key: s.bell ? "bell" : "blank",
-                   png: s.bell ? LensArt.symbol("bell.fill", w: 32, h: 32) : LensArt.blank(w: 32, h: 32)),
-            .image("batt", 464, 8, 104, 30, key: "\(level ?? -1)|\(charging)",
-                   png: LensArt.battery(level: level, charging: charging, w: 104, h: 30)),
+            LensElement.text("main", 0, 0, 576, 288, " ").withBorder(2, radius: 12),
+            .image("clock", 16, 12, 200, 100, key: clock + date, png: LensArt.clock(clock, date: date, w: 200, h: 100)),
+            .image("wicon", 228, 24, 72, 64, key: icon.key, png: icon.png),
+            .text("wtext", 308, 12, 258, 104, weatherLines.joined(separator: "\n")),
+            .text("body", 16, 124, 544, 156, body.joined(separator: "\n")),
         ]
+    }
+
+    /// The iPhone's own battery, e.g. "80%" ("80%+" while charging).
+    static func phoneBattery() -> String {
+        let d = UIDevice.current
+        d.isBatteryMonitoringEnabled = true
+        guard d.batteryLevel >= 0 else { return "?" }
+        let charging = d.batteryState == .charging || d.batteryState == .full
+        return "\(Int((d.batteryLevel * 100).rounded()))%" + (charging ? "+" : "")
     }
 
     static func clock() -> String {

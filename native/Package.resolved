@@ -1,13 +1,13 @@
 {
-  "originHash" : "d878d150acaa918f82495bef04755fa71eb02faea079e73ab25ccdb64a0a95f9",
+  "originHash" : "d6dac6d7cce5833f1e66091effaa5d5c22f83aee64cc0df383bf8199ed04fbae",
   "pins" : [
     {
       "identity" : "mentra-bluetooth-sdk-ios",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Taky01201/mentra-bluetooth-sdk-ios.git",
       "state" : {
-        "revision" : "2c313ece820656e15dc9f50dd3945f73c3edb5b0",
-        "version" : "3.5.0-dev.1545.ghost.5"
+        "revision" : "34201f788cf3435be8c5007a8372e4a3598f8cb2",
+        "version" : "3.5.0-dev.1545.ghost.7"
       }
     }
   ],

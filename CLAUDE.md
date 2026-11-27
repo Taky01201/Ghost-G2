@@ -302,30 +302,35 @@ everywhere, no Even app). Decisions and findings:
   blink when switching pages (or a scroll instead); Welcome: tap = AI conversations (top-left "AI ◀ TAP"), swipe up =
   latest notifications, swipe down = Apps; hold anywhere (glasses or ring) = AI "admin" over everything.
 
-### 0.4.2 is BROKEN on the glasses (Taki 2026-11-27 03:00: "freezes, bugs, lags, black (transparent) screens …
-### but looks cool"). Last version that worked well: 0.2.x (one plain text wall). NOT fixed yet, Taki: plan only.
-Log 02:43–02:44 (since 0.4.2 started):
-- Disconnects: connected 02:43:05, DISCONNECTED 02:43:16 (11 s later); reconnect took 17 s (normally 2 s);
-  disconnected again 02:44:41.
-- `system_exit` ×2 right after connecting, and after page switches.
-- Lag/freeze: double_tap ×5 + single_tap in 8 s (02:43:54–02:44:02) with no visible reaction.
-- Black/transparent screens; `foreground_enter`/`exit` flapping after the notifications list.
-Likely causes (to verify, not proven):
-1. TOO MUCH BLUETOOTH TRAFFIC. Per-second "secs" updates (and the SDK resends every text update 1 + EVEN_HUB_RESEND_COUNT
-   times), pictures every minute (clock 200x100), and on EVERY page switch 3 pictures re-uploaded (blank ↔ clock/
-   icon/bell). Pictures go one at a time with an ack each; text updates wait behind them → gestures seem dead, and
-   the link probably drops (the disconnects).
-2. Page rebuilds: the first scene (replay) builds 6 text + 4 image containers at once; any structural change rebuilds
-   the whole page = firmware load animation + `system_exit`. The SDK revives a dead page only on non-blank content.
-3. Ghost's own system_exit handling caused a repaint loop in 0.4.1 (fixed to a "nudge" in 0.4.2, not verified).
-Plan (in this order; ask Taki before starting):
-1. Measure first: feed the SDK's own log (`didLog` delegate) into ghost-log.txt (filtered: "G2:" lines like page
-   rebuild, image send/ack, reconcile), so we see every rebuild, picture upload time and the disconnect reason.
-2. Cut traffic: drop per-second seconds (or only while nothing else is pending); no pictures on page switches
-   (pictures stay put, or Apps reuses the same pictures); clock picture at most once a minute; check whether
-   RESEND_COUNT can be lowered for our scenes.
-3. Build the page ONCE per connection, then content-only updates; never replay except after a real reconnect.
-4. If scenes stay unstable: fall back to 0.2.x-style text wall for navigation and add pictures only on Welcome.
-5. Then the rest: AI conversations content, hold → AI verified, ring.
-  - Proposed order after that (Taki to confirm): port reader, then ChatGPT + photos → voice (hold + talk) →
-    TradingBuddy on the lens → SideStore when he says so.
+### 0.4.3 → 0.7.2 (2026-11-27 afternoon): FIXED. 0.7.2 = "good like this, you cooked" (Taki, on the real G2)
+0.4.2 was broken (freezes, lag, black screens). Measured with the SDK's own log (0.4.3: `didLog` → ghost-log.txt,
+"sdk  G2: ..." lines; Ghost's own "scene <screen>: [ids]" line per frame). What the log proved:
+- Swipes reach the phone and Ghost answers in ~0.04 s. Slowness is ALWAYS the glasses redrawing / pictures.
+- Mentra's SDK showed "MentraOS Connected" and clearDisplay() 3 s after connect, which tore down Ghost's first page
+  (system_exit, rebuild storm, failed picture uploads). Fork ghost.6: `showConnectionConfirmation` false for G2.
+- `showNotificationsPanel()` = Even AI enter + ask + skill 3: it opens EVEN AI on the lens ("it starts talking to the
+  AI"). Removed from swipe up (0.5.0). Glasses never report notification text (or even app names: 0
+  NOTIFICATION_IOS packets in all logs), so "latest 3 notifications" in Ghost is NOT possible (told Taki).
+- Mentra's structural change = shutdown + create → system_exit + load animation + a 2nd recovery rebuild.
+  Fork ghost.6 rebuilds IN PLACE (rebuildPageMessage) instead: fast, no system_exit, BUT the G2 does NOT erase
+  containers left out of a rebuild (Welcome stayed drawn under Apps, 0.7.0). ghost.7 "erase pass" (resend removed
+  containers empty, then rebuild without them) did NOT erase either (0.7.1). Only a full shutdown clears the lens.
+- With 6 text + 4 pictures (firmware max, 0.5.0 Welcome) swipes often stopped arriving (5.5 min without one).
+- Pictures: one at a time, an ack per ~4 KB fragment; the 200x100 clock (10 KB) takes 1-3 s. Picture WIDTH MUST BE A
+  MULTIPLE OF 8: 76 and 84 px wide were rejected every time (img_res errorCode 5); 32/72/104/200 work.
+- Text updates are cheap; the SDK sends each one twice (EVEN_HUB_RESEND_COUNT).
+- RULE NOW: ONE FIXED LAYOUT for every screen, boxes never added/removed after the first page. Screens differ only in
+  TEXT. 0.7.2 (Lens.swift `elements`): frame box + clock picture (time+date, 200x100) + weather icon (72x64) +
+  weather text (temp, summary, low/high, rain %, sunset) = top strip, always visible; `body` box (16,124 544x156,
+  max 5 lines) = Welcome info (glasses/phone battery, notifications, TAP: AI ▼ APPS) / Apps list (scrolls in a
+  5-line window with ▲▼, added after 0.7.2, compiled, not installed) / other screens. Clock picture resent 1x/minute
+  (a swipe in that moment waits 1-2 s). No seconds.
+- Taki's wishes from this round: Welcome = "the best, most info for quick checks"; Apps "only needs to enter apps".
+  He wanted pictures/animated emojis: explained the limits (one font size, no emoji glyphs, max 4 pictures, ~1 picture
+  per second over Bluetooth). He was close to giving up on the glasses; keep changes small and fast-feeling.
+- Installs: "[Installing] 100%" without "[Verifying]" = the phone kept the old version (happened 3x this session);
+  close Ghost OS, unlock, run `xtool dev` again (`timeout 500 xtool dev` so it doesn't hang forever).
+- Glasses reported "charging: true" the whole session and dropped the link ~4x in 0.5.0 ("connection timed out").
+  Not investigated; ask Taki whether they were on the charger.
+Next (ask Taki): AI conversations content, hold → AI verified, ring; then the proposed order (reader, ChatGPT +
+photos, voice, TradingBuddy, SideStore).

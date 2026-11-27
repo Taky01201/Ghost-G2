@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.4.2"
+let ghostVersion = "0.7.2"
 
 @main
 struct GhostOSApp: App {
@@ -216,6 +216,15 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             break
         }
         note("\(event)")
+    }
+
+    /// The SDK's own diagnostics (0.4.3, "measure first"): page rebuilds, picture fragments + acks, text updates,
+    /// write queue depth, disconnect reasons. Only into ghost-log.txt (not the phone list), long lines cut.
+    func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didLog message: String) {
+        let keep = message.hasPrefix("G2") || message.hasPrefix("BGCAP")
+            || message.range(of: "disconnect", options: .caseInsensitive) != nil
+        guard keep else { return }
+        LogFile.append("sdk  " + (message.count > 240 ? String(message.prefix(240)) + "..." : message))
     }
 
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didFail error: BluetoothSdkError) {

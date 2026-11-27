@@ -10,6 +10,10 @@ struct WeatherNow: Equatable {
     var summary: String
     var code: Int
     var isDay: Bool
+    /// Today's highest chance of rain, % (nil if Open-Meteo didn't send it).
+    var rainChance: Int? = nil
+    /// Today's sunset, "HH:mm".
+    var sunset: String? = nil
 
     /// Apple SF Symbol for the lens icon (drawn on the phone, sent as a small picture).
     var symbol: String {
@@ -30,12 +34,15 @@ struct WeatherNow: Equatable {
 enum WeatherService {
     private static let url = URL(string:
         "https://api.open-meteo.com/v1/forecast?latitude=47.50&longitude=19.04"
-        + "&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min"
+        + "&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunset"
         + "&timezone=Europe%2FBudapest&forecast_days=1")!
 
     private struct Response: Decodable {
         struct Current: Decodable { let temperature_2m: Double; let weather_code: Int; let is_day: Int? }
-        struct Daily: Decodable { let temperature_2m_max: [Double]; let temperature_2m_min: [Double] }
+        struct Daily: Decodable {
+            let temperature_2m_max: [Double]; let temperature_2m_min: [Double]
+            let precipitation_probability_max: [Int?]?; let sunset: [String]?
+        }
         let current: Current
         let daily: Daily
     }
@@ -49,7 +56,9 @@ enum WeatherService {
             low: Int((r.daily.temperature_2m_min.first ?? r.current.temperature_2m).rounded()),
             summary: describe(r.current.weather_code),
             code: r.current.weather_code,
-            isDay: (r.current.is_day ?? 1) == 1
+            isDay: (r.current.is_day ?? 1) == 1,
+            rainChance: r.daily.precipitation_probability_max?.first ?? nil,
+            sunset: r.daily.sunset?.first.map { String($0.suffix(5)) }   // "2026-11-27T15:58" → "15:58"
         )
     }
 
