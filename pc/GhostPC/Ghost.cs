@@ -33,7 +33,7 @@ public sealed class GhostConfig
 
 public sealed class GhostState
 {
-    public const string Version = "0.4.0";
+    public const string Version = "0.4.1";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };

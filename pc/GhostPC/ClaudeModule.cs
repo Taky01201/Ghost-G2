@@ -114,9 +114,11 @@ public static class ClaudeModule
         };
         foreach (var a in new[] { "-p", "--resume", id, "--permission-mode", "bypassPermissions", "--output-format", "json" })
             psi.ArgumentList.Add(a);
-        // Variables a parent Claude Code session sets must not leak into this one.
-        foreach (var k in new[] { "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID" })
-            psi.Environment.Remove(k);
+        // Use the claude.ai login, like the terminal: an ANTHROPIC_API_KEY variable would win over it (Taki's Windows
+        // user has an old, rejected one: "Invalid API key", 2026-11-27). Variables of a parent Claude Code session
+        // (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_PID...) must not leak in either.
+        foreach (var k in psi.Environment.Keys.ToList())
+            if (k == "ANTHROPIC_API_KEY" || k.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase)) psi.Environment.Remove(k);
 
         LastError.TryRemove(id, out _);
         Process p;
