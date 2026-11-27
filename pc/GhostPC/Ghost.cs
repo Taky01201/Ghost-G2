@@ -33,7 +33,7 @@ public sealed class GhostConfig
 
 public sealed class GhostState
 {
-    public const string Version = "0.4.1";
+    public const string Version = "0.5.0";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -185,6 +185,22 @@ public sealed class GhostServer
                 state.LastSeen[device.Name] = DateTime.UtcNow;
                 int.TryParse(ctx.Request.Query["since"], out var since);
                 return Results.Json(ClaudeModule.Messages(ctx.Request.Query["id"].ToString(), since));
+            });
+
+            app.MapGet("/files/list", (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                state.LastSeen[device.Name] = DateTime.UtcNow;
+                return Results.Json(FilesModule.List(ctx.Request.Query["path"].ToString()));
+            });
+
+            app.MapPost("/claude/new", async (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(ctx.Request.Body) ?? new();
+                return Results.Json(ClaudeModule.New(body.GetValueOrDefault("cwd") ?? ""));
             });
 
             app.MapPost("/claude/send", async (HttpContext ctx) =>

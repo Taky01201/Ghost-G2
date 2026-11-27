@@ -20,6 +20,8 @@ struct Compose: Equatable {
     /// Where it goes: (computer id, Claude session id).
     var pc: String
     var session: String
+    /// Set when this is the start command of a new conversation in that folder (not a prompt).
+    var startIn: String? = nil
 }
 
 @MainActor

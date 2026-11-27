@@ -25,6 +25,8 @@ final class Lens {
         case reader(String), convo(String), pc(String), trading(String)
         /// Claude on a computer: its conversations (pc), one conversation (pc, session).
         case claudes(String), claude(String, String)
+        /// New conversation: browse a computer's folders (pc, path; "" = the drives), then start Claude in one.
+        case folders(String, String), claudeStart(String, String)
 
         var key: String {
             switch self {
@@ -39,12 +41,14 @@ final class Lens {
             case let .trading(id): "trading:" + id
             case let .claudes(id): "claudes:" + id
             case let .claude(pc, s): "claude:" + pc + ":" + s
+            case let .folders(pc, p): "folders:" + pc + ":" + p
+            case let .claudeStart(pc, p): "start:" + pc + ":" + p
             case let .reader(id): "reader:" + id
             case let .convo(id): "convo:" + id
             }
         }
         var isFull: Bool {
-            switch self { case .reader, .convo, .trading, .claude: true; default: false }
+            switch self { case .reader, .convo, .trading, .claude, .folders, .claudeStart: true; default: false }
         }
     }
 
@@ -54,7 +58,7 @@ final class Lens {
     private func layoutFor(_ s: Screen) -> Layout {
         switch s {
         case .trading: .split
-        case .reader, .convo, .claude: .full
+        case .reader, .convo, .claude, .folders, .claudeStart: .full
         default: .home
         }
     }
@@ -266,11 +270,37 @@ final class Lens {
             }
         case let .claudes(pc):
             let list = glasses.computers.claudeSessions
-            if list.isEmpty { return [ListItem(label: "(loading Claude conversations...)") {}] }
-            return list.map { s in
+            let new = ListItem(label: "+ NEW CONVERSATION") { [unowned self] in push(.folders(pc, "")) }
+            if list.isEmpty { return [new, ListItem(label: "(loading Claude conversations...)") {}] }
+            return [new] + list.map { s in
                 let label = (s.busy ? "● " : "") + s.title + (s.project.map { "  · " + $0 } ?? "")
                 return ListItem(label: label) { [unowned self] in push(.claude(pc, s.id)) }
             }
+        case let .folders(pc, path):
+            let pcs = glasses.computers
+            var out: [ListItem] = []
+            if !path.isEmpty {
+                out.append(ListItem(label: "▶ START CLAUDE HERE") { [unowned self] in startState = nil; push(.claudeStart(pc, path)) })
+            }
+            if let e = pcs.folderError[path] { return out + [ListItem(label: "(" + e + ")") {}] }
+            guard let list = pcs.folders[path] else { return out + [ListItem(label: "(loading...)") {}] }
+            if list.isEmpty && path.isEmpty { return [ListItem(label: "(no drives)") {}] }
+            return out + list.map { f in ListItem(label: f.name) { [unowned self] in push(.folders(pc, f.path)) } }
+        case let .claudeStart(pc, path):
+            if let st = startState, !st.trusted {
+                return [
+                    ListItem(label: "YES, I TRUST THIS FOLDER") { [unowned self] in openNewClaude(pc: pc, id: st.id, folder: st.folder) },
+                    ListItem(label: "NO, GO BACK") { [unowned self] in startState = nil; pop() },
+                ]
+            }
+            return [
+                ListItem(label: "RUN") { [unowned self] in runClaudeStart(pc: pc, path: path) },
+                ListItem(label: "TYPE ON PHONE") { [unowned self] in
+                    glasses.compose = Compose(title: "COMMAND", text: "claude --dangerously-skip-permissions", mode: .phone,
+                                              pc: pc, session: "", startIn: path)
+                    PhoneNotify.typePrompt("Start Claude in " + (Self.folderName(path)))
+                },
+            ]
         case let .pc(id):
             let pcs = glasses.computers
             guard pcs.online[id] == true else { return [] }
@@ -289,7 +319,7 @@ final class Lens {
     func computersChanged() {
         guard active else { return }
         switch screen {
-        case .welcome, .pcs, .pc, .trading, .claudes, .claude: render()
+        case .welcome, .pcs, .pc, .trading, .claudes, .claude, .folders, .claudeStart: render()
         default: break
         }
     }
@@ -391,7 +421,13 @@ final class Lens {
             }
             if pcs.claudeRunning { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("CLAUDE", "Working...") }
             if let e = pcs.claudeError { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("NOT SENT", e) }
-            if lines.isEmpty { lines = ["Loading the conversation..."] }
+            if lines.isEmpty {
+                if case let .claude(_, sid) = s, let folder = newTitles[sid] {
+                    lines = ["New conversation in " + folder + ".", "", "TAP: KEYBOARD / TYPE ON PHONE", "HOLD: SPEAK"]
+                } else {
+                    lines = ["Loading the conversation..."]
+                }
+            }
             t.lines = lines
             t.pages = Paging.paginate(lines, per: Self.fullLines, headings: heads)
             t.top = t.newest
@@ -498,10 +534,46 @@ final class Lens {
         }
     }
 
+    // MARK: new Claude conversation (folders → START CLAUDE HERE → RUN → trust? → conversation)
+
+    /// "C:\Claude\Foo" → "Foo" (Windows paths; NSString only knows "/").
+    static func folderName(_ path: String) -> String {
+        path.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? path
+    }
+
+    private var startState: (id: String, folder: String, trusted: Bool)?
+    private var startError: String?
+    /// Folder names of conversations started here, until Claude Code gives them a title.
+    private var newTitles: [String: String] = [:]
+
+    private func runClaudeStart(pc: String, path: String) {
+        startError = nil
+        Task {
+            switch await glasses.computers.newClaude(pc: pc, cwd: path) {
+            case let .failure(e):
+                startError = e.message
+            case let .success(r):
+                if r.trusted { openNewClaude(pc: pc, id: r.id, folder: r.folder) }
+                else { startState = (r.id, r.folder, false); sel[screen.key] = 0 }
+            }
+            render()
+        }
+    }
+
+    /// Go back to the conversation list and open the new (empty) conversation; the first prompt starts Claude.
+    private func openNewClaude(pc: String, id: String, folder: String) {
+        newTitles[id] = folder
+        startState = nil
+        while let top = stack.last, top != .claudes(pc), stack.count > 1 { stack.removeLast() }
+        stack.append(.claude(pc, id))
+        text = nil
+        refresh()
+    }
+
     // MARK: writing a prompt (voice / phone keyboard)
 
     private func startCompose(_ mode: Compose.Mode, pc: String, session: String) {
-        let title = glasses.computers.claudeSessions.first { $0.id == session }?.title ?? "Claude"
+        let title = glasses.computers.claudeSessions.first { $0.id == session }?.title ?? newTitles[session] ?? "Claude"
         glasses.compose = Compose(title: title, mode: mode, pc: pc, session: session)
         kbGroup = nil
         kbSel = 0
@@ -620,6 +692,11 @@ final class Lens {
         let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         glasses.cancelCompose()
+        if let path = c.startIn {
+            if text.lowercased().hasPrefix("claude") { runClaudeStart(pc: c.pc, path: path) }
+            else { startError = "Only \"claude ...\" can be started from here (for now)."; render() }
+            return
+        }
         Task {
             if let error = await glasses.computers.sendClaude(pc: c.pc, session: c.session, text: text) {
                 glasses.computers.claudeError = error
@@ -710,6 +787,7 @@ final class Lens {
         let need = layoutFor(screen)
         if !screen.isFull { text = nil }
         if case let .trading(id) = screen { glasses.computers.watchTrading(id) } else { glasses.computers.watchTrading(nil) }
+        if case let .folders(pc, path) = screen { Task { await glasses.computers.loadFolder(pc: pc, path: path) } }
         switch screen {
         case let .claudes(pc): glasses.computers.watchClaude(pc: pc, session: nil)
         case let .claude(pc, s): glasses.computers.watchClaude(pc: pc, session: s)
@@ -752,7 +830,22 @@ final class Lens {
     private func fullElements(clock: String) -> [LensElement] {
         var head = ""
         var body = ""
-        if let c = glasses.compose, c.mode == .glasses, !c.listening {
+        if glasses.compose == nil, menu == nil, case let .folders(pc, path) = screen {
+            let list = items(for: screen)
+            let s = min(sel[screen.key] ?? 0, max(0, list.count - 1))
+            let name = glasses.computers.computer(pc)?.name.uppercased() ?? "PC"
+            head = Glyph.spread(path.isEmpty ? "NEW CLAUDE · " + name + " · THIS PC" : Glyph.tail(path, 380), clock, Self.fullWrapW)
+            body = listLines(list.map(\.label), key: screen.key, sel: s, visible: Self.fullLines, width: Self.fullWrapW).joined(separator: "\n")
+        } else if glasses.compose == nil, menu == nil, case let .claudeStart(_, path) = screen {
+            let list = items(for: screen)
+            let s = min(sel[screen.key] ?? 0, max(0, list.count - 1))
+            head = Glyph.spread("NEW CLAUDE · " + Self.folderName(path), clock, Self.fullWrapW)
+            var lines = [Glyph.fit("cd " + path, Self.fullWrapW), "> claude --dangerously-skip-permissions", ""]
+            if let e = startError { lines.append(Glyph.fit(e, Self.fullWrapW)) }
+            if let st = startState, !st.trusted { lines.append("Do you trust the files in this folder?") }
+            body = (lines + listLines(list.map(\.label), key: screen.key, sel: s, visible: Self.fullLines - lines.count,
+                                      width: Self.fullWrapW)).joined(separator: "\n")
+        } else if let c = glasses.compose, c.mode == .glasses, !c.listening {
             head = Glyph.spread("PROMPT → " + c.title, clock, Self.fullWrapW)
             let typed = "> " + Glyph.tail(c.text, Self.fullWrapW - 30) + "_"
             let list = kbItems(c)
@@ -778,7 +871,7 @@ final class Lens {
             case let .convo(id): title = library.convo(id)?.title ?? ""
             case let .claude(pc, s):
                 let c = glasses.computers
-                title = "CLAUDE · " + (c.claudeSessions.first { $0.id == s }?.title ?? c.computer(pc)?.name ?? "")
+                title = "CLAUDE · " + (c.claudeSessions.first { $0.id == s }?.title ?? newTitles[s] ?? c.computer(pc)?.name ?? "")
                     + (c.claudeBusy ? " ●" : "")
             default: title = ""
             }

@@ -102,6 +102,11 @@ struct ClaudeSession: Decodable, Equatable {
     var count: Int
 }
 
+struct FolderItem: Decodable, Equatable {
+    var name: String
+    var path: String
+}
+
 struct ClaudeMsg: Decodable, Equatable {
     var role: String   // user | assistant | tool
     var text: String
@@ -129,6 +134,9 @@ final class Computers: ObservableObject {
     @Published var claudeError: String?
     private var claudeTask: Task<Void, Never>?
     private var claudeFor: String?
+    /// Folders of a computer (path → its subfolders; "" = the drives), for "new conversation".
+    @Published private(set) var folders: [String: [FolderItem]] = [:]
+    @Published private(set) var folderError: [String: String] = [:]
 
     private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("computers.json")
@@ -246,6 +254,40 @@ final class Computers: ObservableObject {
             changed = true
         }
         if changed { onChange() }
+    }
+
+    func loadFolder(pc: String, path: String) async {
+        guard let c = computer(pc) else { return }
+        let q = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=")))
+        guard let json = await get(c, "files/list?path=" + (q ?? "")) else {
+            folderError[path] = "\(c.name) not reachable."
+            onChange()
+            return
+        }
+        if let e = json["error"] as? String { folderError[path] = e; onChange(); return }
+        if let raw = json["folders"], let data = try? JSONSerialization.data(withJSONObject: raw),
+           let list = try? JSONDecoder().decode([FolderItem].self, from: data) {
+            folders[path] = list
+            folderError[path] = nil
+            onChange()
+        }
+    }
+
+    /// Start a new Claude conversation in a folder. Returns (id, folder name, trusted) or an error text.
+    func newClaude(pc: String, cwd: String) async -> Result<(id: String, folder: String, trusted: Bool), GhostError> {
+        guard let c = computer(pc), let u = url(c, "claude/new") else { return .failure(GhostError("Computer not found.")) }
+        var req = URLRequest(url: u, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["cwd": cwd])
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return .failure(GhostError("\(c.name) not reachable."))
+        }
+        if let e = json["error"] as? String { return .failure(GhostError(e)) }
+        guard let id = json["id"] as? String else { return .failure(GhostError("Ghost PC didn't start it.")) }
+        return .success((id, json["folder"] as? String ?? "Claude", json["trusted"] as? Bool ?? false))
     }
 
     /// Send a prompt into a Claude conversation on that computer. Returns an error text, or nil.

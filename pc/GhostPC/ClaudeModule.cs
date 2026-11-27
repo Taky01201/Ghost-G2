@@ -32,6 +32,41 @@ public static class ClaudeModule
     static readonly ConcurrentDictionary<string, Session> Cache = new();
     static readonly ConcurrentDictionary<string, Process> Running = new();
     static readonly ConcurrentDictionary<string, string> LastError = new();
+    /// New conversations started from the glasses: session id → folder. The file appears with the first prompt.
+    static readonly ConcurrentDictionary<string, string> NewSessions = new();
+
+    /// Start a new conversation in a folder (the glasses' "START CLAUDE HERE"). Nothing runs until the first prompt.
+    public static object New(string cwd)
+    {
+        if (string.IsNullOrWhiteSpace(cwd) || !Directory.Exists(cwd)) return new { error = "That folder doesn't exist." };
+        var id = Guid.NewGuid().ToString();
+        NewSessions[id] = cwd;
+        return new { id, cwd, folder = System.IO.Path.GetFileName(cwd.TrimEnd('\\', '/')), trusted = Trusted(cwd) };
+    }
+
+    /// Has Claude Code's "Do you trust the files in this folder?" been answered yes for this folder (or a parent)?
+    /// Read from %USERPROFILE%\.claude.json (projects → hasTrustDialogAccepted). Ghost never writes that file.
+    public static bool Trusted(string cwd)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json");
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var root = JsonNode.Parse(fs);
+            var projects = root?["projects"]?.AsObject();
+            if (projects == null) return false;
+            string Norm(string p) => p.Replace('\\', '/').TrimEnd('/').ToLowerInvariant();
+            var want = Norm(cwd);
+            foreach (var (path, value) in projects)
+            {
+                if (value?["hasTrustDialogAccepted"]?.GetValue<bool>() != true) continue;
+                var p = Norm(path);
+                if (want == p || want.StartsWith(p + "/")) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
 
     public static string Status() => Directory.Exists(Projects) ? "live" : "no Claude Code on this PC";
 
@@ -69,6 +104,12 @@ public static class ClaudeModule
     public static object Messages(string id, int since)
     {
         var f = FindFile(id);
+        if (f == null && NewSessions.ContainsKey(id))   // a new conversation before its first answer
+            return new
+            {
+                id, title = (string?)null, count = 0, messages = new List<object>(), busy = Running.ContainsKey(id),
+                running = Running.ContainsKey(id), error = LastError.TryGetValue(id, out var e0) ? e0 : null,
+            };
         if (f == null) return new { error = "No such conversation." };
         var s = Load(id, f);
         since = Math.Clamp(since, 0, s.Messages.Count);
@@ -91,14 +132,20 @@ public static class ClaudeModule
         text = text.Trim();
         if (text.Length == 0) return "Empty prompt.";
         var f = FindFile(id);
-        if (f == null) return "No such conversation.";
         if (Running.ContainsKey(id)) return "Claude is still answering the last prompt.";
-        if (DateTime.Now - f.LastWriteTime < TimeSpan.FromSeconds(10))
+        bool isNew = f == null && NewSessions.ContainsKey(id);
+        if (f == null && !isNew) return "No such conversation.";
+        if (f != null && DateTime.Now - f.LastWriteTime < TimeSpan.FromSeconds(10))
             return "Claude is busy in the terminal right now. Wait until it's done.";
-        var s = Load(id, f);
         var exe = FindClaude();
         if (exe == null) return "Claude Code isn't installed for this Windows user (no claude.cmd).";
-        var cwd = s.Cwd != null && Directory.Exists(s.Cwd) ? s.Cwd : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string cwd;
+        if (isNew) cwd = NewSessions[id];
+        else
+        {
+            var s = Load(id, f!);
+            cwd = s.Cwd != null && Directory.Exists(s.Cwd) ? s.Cwd : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
 
         var psi = new ProcessStartInfo
         {
@@ -112,8 +159,11 @@ public static class ClaudeModule
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        foreach (var a in new[] { "-p", "--resume", id, "--permission-mode", "bypassPermissions", "--output-format", "json" })
-            psi.ArgumentList.Add(a);
+        // A new conversation: `claude --dangerously-skip-permissions` in that folder with our id; else continue it.
+        var args = isNew
+            ? new[] { "-p", "--session-id", id, "--dangerously-skip-permissions", "--output-format", "json" }
+            : new[] { "-p", "--resume", id, "--permission-mode", "bypassPermissions", "--output-format", "json" };
+        foreach (var a in args) psi.ArgumentList.Add(a);
         // Use the claude.ai login, like the terminal: an ANTHROPIC_API_KEY variable would win over it (Taki's Windows
         // user has an old, rejected one: "Invalid API key", 2026-11-27). Variables of a parent Claude Code session
         // (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_PID...) must not leak in either.

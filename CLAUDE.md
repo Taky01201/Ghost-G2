@@ -372,3 +372,55 @@ photos, voice, TradingBuddy, SideStore).
 - G2 font (pretext table) has no ✓/✗/▲/▼/▶; ▶ rendered on the real glasses in the Even Hub Ghost, so it stays.
 - Not built yet: phone notification when LOCKED / daily limit; Files; Claude terminal. Home PC: install Ghost PC there
   (needs .NET 10 desktop runtime, or publish self-contained).
+
+### Claude on the glasses + phone remote + calendar: Ghost OS 0.13.0 → 0.17.0, Ghost PC 0.4.0 → 0.5.0 (2026-11-27 late)
+- Welcome (0.14.0): left = next 3 calendar events (CalendarFeed.swift, EventKit full access, "NOW / 14:00 / TMRW 09:00");
+  right = TAILSCALE: <computers online> / GLASSES % / PHONE %; GHOST <version> top right (frame box's first line).
+  Notifications window NOT possible (iOS gives notification content only to the glasses), Taki chose the calendar.
+- Remote tab on the phone (0.15.0, RemoteView.swift): touchpad + ▲ ▼ BACK OPEN HOLD, sends the same gestures.
+- Claude (Ghost PC ClaudeModule.cs): reads %USERPROFILE%\.claude\projects\*\*.jsonl incrementally (user text, assistant
+  text, tool_use as "▸ Tool: what", ai-title = session title); GET /claude/sessions, /claude/messages?id&since,
+  POST /claude/send (claude -p --resume <id> --permission-mode bypassPermissions --output-format json, prompt on
+  STDIN, refused while the file changed < 10 s ago = terminal busy), POST /claude/new {cwd} (new id; first prompt runs
+  claude -p --session-id <id> --dangerously-skip-permissions in that folder), GET /files/list?path= (drives / folders).
+  --resume continues the SAME file (tested). The open terminal doesn't see glasses prompts until resumed again.
+- AUTH: Taki's Windows user has an OLD, REJECTED ANTHROPIC_API_KEY variable ("Invalid API key"). Ghost PC strips
+  ANTHROPIC_API_KEY and every CLAUDE* variable for its claude runs → the claude.ai login is used (works). Start Ghost PC
+  the normal way (explorer.exe / double click), NOT from a Claude Code shell (that injects its own variables).
+  Offered to delete the old variable; Taki hasn't answered.
+- Lens (0.16.1+): PC → Claude → "+ NEW CONVERSATION" / conversations (● = busy) → conversation (FULL layout).
+  In a conversation: swipe = move, TAP = glasses keyboard (letter groups, word suggestions, SEND, TYPE ON PHONE),
+  HOLD = voice (G2 mic via sdk.setMicState → didReceiveMicPcm 16 kHz → SFSpeechRecognizer, on-device when possible,
+  English / Magyar in Settings), release/tap = stop, then SEND. Phone typing = keyboard sheet, live on the lens,
+  notification when the app is in the background. CONFIRMED by Taki: voice works.
+- New conversation (0.17.0): folders from This PC (tap = enter, double tap = back), "▶ START CLAUDE HERE" on top →
+  "cd <path>" + "> claude --dangerously-skip-permissions" → RUN (or TYPE ON PHONE, must start with "claude") →
+  if the folder isn't trusted in ~/.claude.json: "Do you trust the files in this folder? YES / NO" (Ghost never writes
+  ~/.claude.json) → empty conversation; the first prompt starts Claude there. No visible terminal window opens on
+  the PC (runs in the background); the conversation shows in `claude --resume` too. 0.17.0 NOT tested yet.
+- Bug fixed in 0.16.1: Claude conversations went to the LIST input handler (hold/tap did nothing).
+
+### BOSS AI (planned, Taki wants it; not built)
+Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers on the lens and can act:
+- Model: ChatGPT (OpenAI key already on the phone, works without the PC) with tools (function calling).
+- It SEES what the lens shows: Ghost draws every screen itself, so send the current screen's text + context:
+  weather, next calendar events, TradingBuddy snapshot (P&L, lock, conditions), document list, Claude
+  conversation list, batteries, computers online. It can NOT see the real world (the G2 has no camera; photos go
+  through the phone like ChatGPT photos).
+- Tools: open_screen(app / document / Claude session by name), get_weather, get_calendar, trading_status,
+  ask_claude(session, prompt), read_document(name, from), settings (notifications, reading mode).
+- Example asks: "open the Claude session about the glasses", "what's the weather tomorrow", "am I locked?",
+  "read me my next event". Answer shown in the FULL layout; double tap = back to where you were.
+
+### Still to do (Taki's list, 2026-11-27)
+1. Boss AI (above).
+2. Install Ghost PC on the home PC ("THE-KING"): .NET 10 desktop runtime or a self-contained publish
+   (`dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`), pair on the phone.
+   PC must not sleep (screen may) to be reachable from school.
+3. Files module: browse + read PC files in the glasses reader; "send to laptop / home PC" between computers.
+4. TradingBuddy alerts: phone notification + lens line when LOCKED / daily limit hit.
+5. ChatGPT from the glasses: new question / follow-up with the glasses keyboard, phone typing, voice (Compose).
+6. Text sizes (picture text): slow (~5-8 s/page over this link); measure before deciding.
+7. "Hello Mark" when putting the glasses on: motion thresholds were wrong (table jitter ~0.01 g); retune or drop.
+8. R1 ring when it arrives (Ghost already treats it like the touchpad).
+9. SideStore (the free Apple ID install expires every 7 days: rerun `xtool dev`).
