@@ -495,6 +495,9 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 ### 0.25.1: auto display off never triggers in documents (Taki: "in documents it is always on").
 
 ## PLAN FOR 2026-11-29 (from Taki's Plan.txt, refreshed 2026-11-28). Done already: keyboard, photos+files, AI companion.
+0. FIRST: SideStore (Taki: yes, 2026-11-28) so GhostProject re-signs itself (free Apple ID: 7 days, max 3
+   sideloaded apps incl. SideStore). Last xtool install 2026-11-28 → expires ~2026-12-05.
+   Open question from Taki: a TradingBuddy iPhone app (data via Ghost PC over Tailscale; maybe a tab in GhostProject).
 1. TO-DO LIST app (Apps → To-do): items on the phone (also editable in the phone app), on the lens a list with
    tap = done/undone. Add by the universal keyboard (glasses keyboard → TYPE ON PHONE, hold = voice dictation) and by
    the 4-tap Ghost AI (new tool add_todo / complete_todo, e.g. "put milk on my to-do list"). Easy.
