@@ -116,7 +116,7 @@ struct DocumentsTab: View {
     @State private var picking = false
     @State private var errors: [String] = []
 
-    private static let types: [UTType] = [.pdf, .plainText, .text] + [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
+    static let types: [UTType] = [.pdf, .plainText, .text] + [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
 
     var body: some View {
         NavigationStack {
@@ -185,6 +185,9 @@ struct ConvoView: View {
     @State var convoId: String?
     @State private var draft = ""
     @State private var photos: [String] = []
+    @State private var files: [ChatFile] = []
+    @State private var pickingFiles = false
+    @State private var fileError = ""
     @State private var picked: [PhotosPickerItem] = []
     @State private var camera = false
     @FocusState private var typing: Bool
@@ -230,6 +233,14 @@ struct ConvoView: View {
             }
             .ignoresSafeArea()
         }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: DocumentsTab.types, allowsMultipleSelection: true) { result in
+            fileError = ""
+            if case let .success(urls) = result {
+                for url in urls {
+                    do { files.append(try ChatFile.read(url)) } catch { fileError = "\(url.lastPathComponent): \(error.localizedDescription)" }
+                }
+            }
+        }
         .onChange(of: picked) {
             let items = picked
             picked = []
@@ -246,6 +257,23 @@ struct ConvoView: View {
 
     private var composer: some View {
         VStack(spacing: 8) {
+            if !files.isEmpty || !fileError.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(Array(files.enumerated()), id: \.offset) { i, f in
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.text")
+                                Text(f.name).lineLimit(1)
+                                Button { files.remove(at: i) } label: { Image(systemName: "xmark.circle.fill") }
+                            }
+                            .font(.caption)
+                            .padding(6)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                        }
+                        if !fileError.isEmpty { Text(fileError).font(.caption).foregroundStyle(.red) }
+                    }
+                }
+            }
             if !photos.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -264,16 +292,18 @@ struct ConvoView: View {
                 Button { camera = true } label: { Image(systemName: "camera") }
                     .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
                 PhotosPicker(selection: $picked, maxSelectionCount: 10, matching: .images) { Image(systemName: "photo") }
+                Button { pickingFiles = true } label: { Image(systemName: "paperclip") }
                 TextField("Message", text: $draft, axis: .vertical)
                     .lineLimit(1 ... 6)
                     .textFieldStyle(.roundedBorder)
                     .focused($typing)
                 Button {
-                    convoId = library.send(draft, photos: photos, in: convoId)
+                    convoId = library.send(draft, photos: photos, files: files, in: convoId)
                     draft = ""
                     photos = []
+                    files = []
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                    .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || convo?.pending == true)
+                    .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty && files.isEmpty) || convo?.pending == true)
             }
             .font(.title3)
         }
@@ -288,6 +318,9 @@ struct MessageView: View {
         let you = turn.role == "user"
         VStack(alignment: .leading, spacing: 6) {
             Text(you ? "YOU" : "CHATGPT").font(.caption.bold()).foregroundStyle(.secondary)
+            if let fs = turn.files, !fs.isEmpty {
+                ForEach(fs) { f in Label(f.name, systemImage: "doc.text").font(.caption).foregroundStyle(.secondary) }
+            }
             if !turn.images.isEmpty {
                 ScrollView(.horizontal) {
                     HStack { ForEach(Array(turn.images.enumerated()), id: \.offset) { _, p in Thumb(base64: p).frame(width: 90, height: 90) } }

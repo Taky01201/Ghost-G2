@@ -478,3 +478,16 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   ChatGPT FILE attachments on the phone (photos exist), later camera control.
 - Plan.txt contains Taki's OpenAI key in plain text: told him to move it to the app, delete it from the file and
   rotate it. Never copy it anywhere.
+
+### 0.23.0 – 0.25.0 (2026-11-28)
+- Documents: TEXT SIZE in the chapters menu: Normal (glasses font) + picture sizes Big..Nano (400x200 picture in the
+  middle: the G2 takes max 4 pictures of max 200x100; ~40 KB per page → several seconds per page turn; Taki: "slow
+  as fuck" → he reads in Normal). There is NO font size in the G2 protocol: one built-in font (file type irrelevant).
+- READING layout (0.24.0): documents in Normal = ONE text box over the whole lens, 10 lines x 556 px, no title/time,
+  page number only at the end of the last line when it fits. Menus / Ghost panel draw into the same box.
+- 0.25.0: chapters menu no longer stays in the Scroll-mode touch box (the glasses animate that box on every swipe →
+  the list jumped). In Scroll mode it costs one page switch; Pages mode is instant.
+- Auto display off (Settings on the lens): OFF / 10 s / 30 s / 1 min / 5 min without a touch → .off layout (one blank
+  box, one page reset); the next touch only wakes. Not while a prompt is being written.
+- ChatGPT file attachments (phone 📎): PDF / txt / md → ChatFile(name, text ≤ 60 000 chars) on the Turn; sent with
+  the message (last 6 messages; older = names only); glasses show "YOU (1 file)".

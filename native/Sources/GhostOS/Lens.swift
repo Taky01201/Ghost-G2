@@ -57,7 +57,13 @@ final class Lens {
     /// (the driver tiles it into 4 x 200x100, the G2's limit).
     /// reading = documents in the glasses' font: ONE text box over the whole lens (no title, no time; Taki: "fill it
     /// fully"), 10 lines of 556 px. The chapters menu / Ghost panel draw into the same box (no page switch).
-    private enum Layout { case home, full, split, picture, reading }
+    private enum Layout { case home, full, split, picture, reading, off }
+
+    // MARK: auto display off (Settings): blank lens after N s without a touch; the next touch only wakes it.
+    private var asleep = false
+    private var lastTouch = Date()
+    private static let displayOffChoices = [0, 10, 30, 60, 300]
+    private static func displayOffLabel(_ s: Int) -> String { s == 0 ? "OFF" : s < 60 ? "\(s) S" : "\(s / 60) MIN" }
     private static let readLines = 10
     private static let readWrapW = 556
 
@@ -98,7 +104,8 @@ final class Lens {
     }
 
     private func layoutFor(_ s: Screen) -> Layout {
-        switch s {
+        if asleep { return .off }
+        return switch s {
         case .trading: .split
         case .reader where picturePx != nil && menu == nil && glasses.compose == nil && bossPanel == nil: .picture
         case .reader: .reading
@@ -166,6 +173,8 @@ final class Lens {
         menu = nil
         text = nil
         layout = .home      // a new connection starts with a fresh page in the home layout
+        asleep = false
+        lastTouch = Date()
         captureOn = false
         switching = false
         sender.invalidate()
@@ -221,6 +230,15 @@ final class Lens {
 
     func handle(gesture: String) {
         guard active, !switching else { return }
+        if ["swipe_down", "swipe_up", "single_tap", "double_tap", "long_press"].contains(gesture) {
+            lastTouch = Date()
+            if asleep {   // a touch on a blank lens only wakes it
+                asleep = false
+                glasses.note("lens: display on")
+                refresh()
+                return
+            }
+        }
         let action: String
         switch gesture {
         case "swipe_down": action = "down"
@@ -316,7 +334,12 @@ final class Lens {
                     text = nil
                     render()
                 },
-                ListItem(label: "Text size: NORMAL  (smaller: soon)") {},
+                ListItem(label: "Display off: " + Self.displayOffLabel(glasses.displayOff)) { [unowned self] in
+                    let all = Self.displayOffChoices
+                    glasses.displayOff = all[((all.firstIndex(of: glasses.displayOff) ?? 0) + 1) % all.count]
+                    lastTouch = Date()
+                    render()
+                },
                 ListItem(label: "Glasses info") { [unowned self] in push(.glassesInfo) },
             ]
         case .docs:
@@ -535,7 +558,11 @@ final class Lens {
             for (i, turn) in c.turns.enumerated() {
                 if i == c.turns.count - 1 { t.newest = lines.count + (lines.isEmpty ? 0 : 1) }
                 let n = turn.images.count
-                let you = n > 0 ? "YOU  (\(n) photo\(n > 1 ? "s" : ""))" : "YOU"
+                let f = turn.files?.count ?? 0
+                var extras: [String] = []
+                if n > 0 { extras.append("\(n) photo\(n > 1 ? "s" : "")") }
+                if f > 0 { extras.append("\(f) file\(f > 1 ? "s" : "")") }
+                let you = extras.isEmpty ? "YOU" : "YOU  (" + extras.joined(separator: ", ") + ")"
                 block(turn.role == "user" ? you : "CHATGPT", turn.role == "user" ? turn.content : plainText(turn.content))
             }
             if c.pending { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("CHATGPT", "Thinking...") }
@@ -1149,6 +1176,14 @@ final class Lens {
     private func tick() {
         guard active else { return }
         refreshWeather()
+        let off = glasses.displayOff
+        if off > 0, !asleep, !switching, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
+            asleep = true
+            glasses.note("lens: display off after \(off) s")
+            refresh()
+            return
+        }
+        if asleep { return }
         if Self.clock() != shownMinute {   // once a minute (each clock picture takes ~1-3 s)
             glasses.calendar.reload()
             render()
@@ -1192,8 +1227,9 @@ final class Lens {
         // The chapters menu of a document stays in the scrolling (touch) box: it's never more than fits (8 lines), so
         // every swipe still comes through, and opening it is a plain text update instead of a page rebuild (Taki: "make
         // it instant", 0.19.2). Other overlays (keyboard, boss panel) still switch the touch box.
-        let chaptersMenu: Bool = { if case .reader = screen { return menu != nil } else { return false } }()
-        guard layout == .full || layout == .reading, scrollMode, glasses.compose == nil, menu == nil || chaptersMenu, bossPanel == nil else { return false }
+        // (0.25.0: the chapters menu no longer stays in the touch box: the glasses animate that box on every swipe, so
+        // the list jumped while choosing. In Scroll mode it costs one page switch; Pages mode is instant.)
+        guard layout == .full || layout == .reading, scrollMode, glasses.compose == nil, menu == nil, bossPanel == nil else { return false }
         switch screen {
         case .reader, .convo, .claude: return true
         default: return false
@@ -1239,6 +1275,7 @@ final class Lens {
         case .home: return homeElements(clock: clock)
         case .picture: return pictureElements(clock: clock)
         case .reading: return readingElements(clock: clock)
+        case .off: return [.text("text", 0, 0, 576, 288, " ")]
         }
     }
 

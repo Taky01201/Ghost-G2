@@ -12,6 +12,25 @@ struct Turn: Codable, Equatable {
     var content: String
     /// Photos sent with this message: small JPEGs, base64.
     var images: [String] = []
+    /// Files sent with this message (their text). Optional so older chats still load.
+    var files: [ChatFile]?
+}
+
+/// A file attached to a ChatGPT message: its name and the text read out of it (PDF / txt / md).
+struct ChatFile: Codable, Equatable, Identifiable {
+    var name: String
+    var text: String
+    var id: String { name }
+
+    /// Read a picked file (security-scoped URL) into an attachment. Long files are cut at ~60 000 characters.
+    static func read(_ url: URL) throws -> ChatFile {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let doc = try DocParser.read(url: url)
+        var text = doc.blocks.map(\.t).joined(separator: "\n\n")
+        if text.count > 60_000 { text = String(text.prefix(60_000)) + "\n[... cut: the file is longer]" }
+        return ChatFile(name: url.lastPathComponent, text: text)
+    }
 }
 
 struct Convo: Codable, Identifiable, Equatable {
@@ -108,22 +127,23 @@ final class Library: ObservableObject {
 
     /// Send a message (in a conversation, or a new one when convoId is nil). Returns the conversation id.
     @discardableResult
-    func send(_ text: String, photos: [String], in convoId: String?) -> String? {
+    func send(_ text: String, photos: [String], files: [ChatFile] = [], in convoId: String?) -> String? {
         let n = photos.count
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty && n > 0 { t = n > 1 ? "Do all the tasks in these photos." : "Do all the tasks in this photo." }
+        if t.isEmpty && !files.isEmpty { t = files.count > 1 ? "Read the attached files and summarize them." : "Read the attached file and summarize it." }
         guard !t.isEmpty else { return convoId }
         var c: Convo
         if let id = convoId, let existing = convo(id) {
             c = existing
             if c.pending { return id }
         } else {
-            let title = (n > 0 ? "[\(n) photo\(n > 1 ? "s" : "")] " : "") + t
+            let title = (n > 0 ? "[\(n) photo\(n > 1 ? "s" : "")] " : "") + (files.isEmpty ? "" : "[\(files.map(\.name).joined(separator: ", "))] ") + t
             c = Convo(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
                       title: String(title.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(80)),
                       turns: [], updated: Date())
         }
-        c.turns.append(Turn(role: "user", content: t, images: photos))
+        c.turns.append(Turn(role: "user", content: t, images: photos, files: files.isEmpty ? nil : files))
         answer(c)
         return c.id
     }
@@ -233,11 +253,17 @@ enum OpenAI {
         let recent = Array(turns.suffix(40))
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for (i, t) in recent.enumerated() {
-            if t.images.isEmpty || i < recent.count - 6 {
+            let fresh = i >= recent.count - 6
+            var content = t.content
+            if let files = t.files, !files.isEmpty {
+                content += fresh ? files.map { "\n\n[File: \($0.name)]\n\($0.text)" }.joined()
+                                 : " [files: \(files.map(\.name).joined(separator: ", "))]"
+            }
+            if t.images.isEmpty || !fresh {
                 let note = t.images.isEmpty ? "" : "[\(t.images.count) photo\(t.images.count > 1 ? "s" : "")] "
-                messages.append(["role": t.role, "content": note + t.content])
+                messages.append(["role": t.role, "content": note + content])
             } else {
-                var parts: [[String: Any]] = [["type": "text", "text": t.content]]
+                var parts: [[String: Any]] = [["type": "text", "text": content]]
                 for img in t.images {
                     parts.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + img]])
                 }

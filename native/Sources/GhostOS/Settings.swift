@@ -15,6 +15,8 @@ struct GhostSettings: Codable {
     var textSize: String?
     /// The glasses were handed over to the Even app: don't reconnect by yourself until "Take glasses back".
     var released: Bool?
+    /// Lens goes blank after this many seconds without a touch (nil / 0 = never).
+    var displayOff: Int?
 }
 
 enum SettingsFile {
