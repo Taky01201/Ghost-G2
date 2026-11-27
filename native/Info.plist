@@ -2,20 +2,34 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>Icon</string>
+            </array>
+        </dict>
+    </dict>
+    <key>CFBundleIconFiles</key>
+    <array>
+        <string>Icon.png</string>
+    </array>
     <key>CFBundleDisplayName</key>
-    <string>Ghost OS</string>
+    <string>GhostProject</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Ghost OS connects to your Even G2 glasses over Bluetooth.</string>
+    <string>GhostProject connects to your Even G2 glasses over Bluetooth.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Ghost OS shows your next events on the glasses' Welcome screen.</string>
+    <string>GhostProject shows your next events on the glasses' Welcome screen.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Ghost OS shows your next events on the glasses' Welcome screen.</string>
+    <string>GhostProject shows your next events on the glasses' Welcome screen.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Ghost OS turns what you say to the glasses into text for Claude.</string>
+    <string>GhostProject turns what you say to the glasses into text for Claude.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Ghost OS listens to your voice prompts.</string>
+    <string>GhostProject listens to your voice prompts.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Ghost OS takes photos for your ChatGPT questions.</string>
+    <string>GhostProject takes photos for your ChatGPT questions.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <!-- Ghost PC is reached by plain http over Tailscale (100.x addresses); Tailscale itself encrypts it. -->
@@ -23,7 +37,7 @@
         <true/>
     </dict>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Ghost OS connects to Ghost PC on your own computers.</string>
+    <string>GhostProject connects to Ghost PC on your own computers.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

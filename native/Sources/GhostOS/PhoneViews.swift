@@ -93,7 +93,7 @@ struct GlassesTab: View {
                     }
                 }
             }
-            .navigationTitle("Ghost OS \(ghostVersion)")
+            .navigationTitle("GhostProject \(ghostVersion)")
         }
     }
 }

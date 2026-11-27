@@ -12,7 +12,7 @@ static class Program
         using var single = new Mutex(true, "GhostPC-single-instance", out var first);
         if (!first)
         {
-            MessageBox.Show("Ghost PC is already running (see the tray, next to the clock).", "Ghost PC");
+            MessageBox.Show("GhostProject is already running (see the tray, next to the clock).", "GhostProject");
             return;
         }
         ApplicationConfiguration.Initialize();
@@ -37,7 +37,8 @@ sealed class MainForm : Form
     readonly PictureBox lens = new() { Width = 576, Height = 288, BackColor = Color.Black, Margin = new Padding(0, 8, 0, 0) };
     readonly Label lensInfo = new() { AutoSize = true, ForeColor = Color.Gray };
     DateTime lensShown;
-    readonly NotifyIcon tray = new() { Icon = SystemIcons.Application, Text = "Ghost PC", Visible = true };
+    readonly NotifyIcon tray = new() { Icon = AppIcon, Text = "GhostProject", Visible = true };
+    static readonly Icon AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
     bool quitting;
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -46,8 +47,8 @@ sealed class MainForm : Form
     {
         this.state = state;
         this.server = server;
-        Text = $"Ghost PC {GhostState.Version}";
-        Icon = SystemIcons.Application;
+        Text = $"GhostProject {GhostState.Version}";
+        Icon = AppIcon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         AutoSize = true;
@@ -55,7 +56,7 @@ sealed class MainForm : Form
         Padding = new Padding(16);
 
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        panel.Controls.Add(new Label { Text = "Ghost PC", AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) });
+        panel.Controls.Add(new Label { Text = "GhostProject", AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) });
         panel.Controls.Add(lens);        // what the glasses show right now (sent by the phone)
         panel.Controls.Add(lensInfo);
         panel.Controls.Add(address);
@@ -70,6 +71,7 @@ sealed class MainForm : Form
         nameRow.Controls.Add(name);
         panel.Controls.Add(nameRow);
         autostart.Checked = Registry.CurrentUser.OpenSubKey(RunKey)?.GetValue("GhostPC") != null;
+        if (autostart.Checked) SetAutostart(true);   // the exe was renamed to GhostProject.exe: refresh the path
         autostart.CheckedChanged += (_, _) => SetAutostart(autostart.Checked);
         panel.Controls.Add(autostart);
         var forget = new Button { Text = "Forget all phones", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
@@ -84,7 +86,7 @@ sealed class MainForm : Form
 
         tray.DoubleClick += (_, _) => ShowWindow();
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open Ghost PC", null, (_, _) => ShowWindow());
+        menu.Items.Add("Open GhostProject", null, (_, _) => ShowWindow());
         menu.Items.Add("Quit", null, (_, _) => { quitting = true; Close(); });
         tray.ContextMenuStrip = menu;
 
@@ -116,7 +118,7 @@ sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-            tray.ShowBalloonTip(2000, "Ghost PC", "Still running here. Right-click → Quit to stop it.", ToolTipIcon.Info);
+            tray.ShowBalloonTip(2000, "GhostProject", "Still running here. Right-click → Quit to stop it.", ToolTipIcon.Info);
             return;
         }
         tray.Visible = false;

@@ -8,9 +8,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>GhostPC</AssemblyName>
+    <AssemblyName>GhostProject</AssemblyName>
+    <ApplicationIcon>GhostProject.ico</ApplicationIcon>
+    <Product>GhostProject</Product>
     <RootNamespace>GhostPC</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
   </PropertyGroup>
 
   <ItemGroup>

@@ -2,3 +2,4 @@ version: 1
 bundleID: com.taky.ghostos
 product: GhostOS
 infoPath: Info.plist
+iconPath: Icon.png

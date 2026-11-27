@@ -200,7 +200,10 @@ final class Lens {
         // is added to taps: Ghost remembers the state before each tap and, if the partner tap comes within 0.6 s,
         // undoes the first one and opens the boss panel.
         if gesture == "single_tap" || gesture == "double_tap" {
-            if let prev = lastTap, prev.gesture != gesture, Date().timeIntervalSince(prev.at) < 0.6 {
+            // tap + double tap (either order) within 0.6 s, or two double taps within 1 s = the boss.
+            // (A real triple tap arrives as ONE double tap on the G2: the third tap is swallowed, log 2026-11-27.)
+            if let prev = lastTap, Date().timeIntervalSince(prev.at) < (prev.gesture == gesture ? 1.0 : 0.6),
+               prev.gesture != gesture || gesture == "double_tap" {
                 lastTap = nil
                 restore(prev.snap)
                 glasses.note("lens: triple tap → boss")
@@ -278,10 +281,10 @@ final class Lens {
                 ListItem(label: "Glasses info") { [unowned self] in push(.glassesInfo) },
             ]
         case .docs:
-            if library.docs.isEmpty { return [ListItem(label: "(add .pdf .txt .md files in the Ghost OS app)") {}] }
+            if library.docs.isEmpty { return [ListItem(label: "(add .pdf .txt .md files in the GhostProject app)") {}] }
             return library.docs.map { d in ListItem(label: d.name) { [unowned self] in push(.reader(d.id)) } }
         case .chats:
-            if library.convos.isEmpty { return [ListItem(label: "(chat with ChatGPT in the Ghost OS app)") {}] }
+            if library.convos.isEmpty { return [ListItem(label: "(chat with ChatGPT in the GhostProject app)") {}] }
             return library.convos.map { c in
                 ListItem(label: (c.pending ? "… " : "") + c.title) { [unowned self] in push(.convo(c.id)) }
             }
