@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.17.1"
+let ghostVersion = "0.18.0"
 
 @main
 struct GhostOSApp: App {
@@ -37,6 +37,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         didSet { if compose != oldValue { lens.composeChanged() } }
     }
     private let speech = SpeechInput()
+    /// What the lens shows right now (every box with its text / picture), for the previews.
+    @Published var lensPreview: [LensElement] = []
 
     @Published var found: [Device] = []
     @Published var status = "Not connected" {

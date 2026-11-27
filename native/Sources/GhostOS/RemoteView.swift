@@ -16,6 +16,7 @@ struct RemoteTab: View {
 
     var body: some View {
         VStack(spacing: 14) {
+            LensPreview(elements: glasses.lensPreview)   // what the glasses show right now
             Text(glasses.info.connected ? "Controls the lens" : "Glasses not connected")
                 .font(.footnote).foregroundStyle(.secondary)
 

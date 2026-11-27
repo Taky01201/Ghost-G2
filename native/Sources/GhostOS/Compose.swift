@@ -22,6 +22,8 @@ struct Compose: Equatable {
     var session: String
     /// Set when this is the start command of a new conversation in that folder (not a prompt).
     var startIn: String? = nil
+    /// A question for the boss AI (the pop-up), not a Claude prompt.
+    var boss = false
 }
 
 @MainActor

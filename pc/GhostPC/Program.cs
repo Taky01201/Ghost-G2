@@ -34,6 +34,9 @@ sealed class MainForm : Form
     readonly Label error = new() { AutoSize = true, ForeColor = Color.Firebrick, MaximumSize = new Size(420, 0) };
     readonly TextBox name = new() { Width = 200 };
     readonly CheckBox autostart = new() { Text = "Start with Windows", AutoSize = true };
+    readonly PictureBox lens = new() { Width = 576, Height = 288, BackColor = Color.Black, Margin = new Padding(0, 8, 0, 0) };
+    readonly Label lensInfo = new() { AutoSize = true, ForeColor = Color.Gray };
+    DateTime lensShown;
     readonly NotifyIcon tray = new() { Icon = SystemIcons.Application, Text = "Ghost PC", Visible = true };
     bool quitting;
 
@@ -53,6 +56,8 @@ sealed class MainForm : Form
 
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         panel.Controls.Add(new Label { Text = "Ghost PC", AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) });
+        panel.Controls.Add(lens);        // what the glasses show right now (sent by the phone)
+        panel.Controls.Add(lensInfo);
         panel.Controls.Add(address);
         panel.Controls.Add(new Label { Text = "Pairing code (iPhone: Ghost OS → Settings → Computers):", AutoSize = true, Margin = new Padding(0, 12, 0, 0) });
         panel.Controls.Add(code);
@@ -83,7 +88,7 @@ sealed class MainForm : Form
         menu.Items.Add("Quit", null, (_, _) => { quitting = true; Close(); });
         tray.ContextMenuStrip = menu;
 
-        var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        var timer = new System.Windows.Forms.Timer { Interval = 250 };
         timer.Tick += (_, _) => Refresh();
         timer.Start();
         Refresh();
@@ -120,6 +125,15 @@ sealed class MainForm : Form
 
     new void Refresh()
     {
+        if (LensFrame.Updated != lensShown)
+        {
+            lensShown = LensFrame.Updated;
+            var old = lens.Image;
+            lens.Image = LensFrame.Render();
+            old?.Dispose();
+        }
+        lensInfo.Text = lensShown == default ? "Glasses preview: nothing received yet (Ghost OS sends it while connected)."
+            : $"Glasses preview from {LensFrame.From}, {lensShown:HH:mm:ss}";
         var ts = GhostState.TailscaleAddress();
         address.Text = ts != null
             ? $"Tailscale address: {ts}   (port {state.Config.Port})"

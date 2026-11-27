@@ -252,35 +252,53 @@ public static class ClaudeModule
         var content = d["message"]?["content"];
         if (type == "user")
         {
+            // Tool OUTPUT comes back as "tool_result" blocks inside a user message: show it (last lines).
+            if (content is JsonArray blocks)
+            {
+                foreach (var r in blocks.Where(x => (string?)x?["type"] == "tool_result"))
+                {
+                    var rc = r?["content"];
+                    string output = rc is JsonValue ? (string?)rc ?? "" : string.Join("\n", (rc?.AsArray() ?? new JsonArray())
+                        .Where(x => (string?)x?["type"] == "text").Select(x => (string?)x?["text"] ?? ""));
+                    output = Tags.Replace(output, "").TrimEnd();
+                    if (output.Length == 0) output = "(no output)";
+                    var lines = output.Replace("\r", "").Split('\n');
+                    if (lines.Length > 15) output = $"... ({lines.Length - 15} more lines above)\n" + string.Join("\n", lines[^15..]);
+                    if (output.Length > 1500) output = "..." + output[^1500..];
+                    bool failed = r?["is_error"]?.GetValue<bool>() == true;
+                    s.Messages.Add(new ClaudeMessage("result", (failed ? "✗ " : "") + output));
+                }
+            }
             string text;
             if (content is JsonValue) text = (string?)content ?? "";
             else text = string.Join("\n", (content?.AsArray() ?? new JsonArray())
-                .Where(b => (string?)b?["type"] == "text").Select(b => (string?)b?["text"] ?? ""));
+                .Where(x => (string?)x?["type"] == "text").Select(x => (string?)x?["text"] ?? ""));
             text = Tags.Replace(text, "").Trim();
-            if (text.Length == 0 || text.StartsWith("<")) return;   // tool results, notifications, slash-command wrappers
+            if (text.Length == 0 || text.StartsWith("<")) return;   // notifications, slash-command wrappers
             s.FirstPrompt ??= Short(text, 60);
             s.Messages.Add(new ClaudeMessage("user", text));
             return;
         }
-        foreach (var b in content?.AsArray() ?? new JsonArray())
+        foreach (var blk in content?.AsArray() ?? new JsonArray())
         {
-            var bt = (string?)b?["type"];
+            var bt = (string?)blk?["type"];
             if (bt == "text")
             {
-                var t = ((string?)b?["text"] ?? "").Trim();
+                var t = ((string?)blk?["text"] ?? "").Trim();
                 if (t.Length > 0) s.Messages.Add(new ClaudeMessage("assistant", t));
             }
             else if (bt == "tool_use")
             {
-                var input = b?["input"];
-                var what = (string?)input?["description"] ?? (string?)input?["file_path"] ?? (string?)input?["command"]
-                    ?? (string?)input?["pattern"] ?? (string?)input?["prompt"] ?? "";
-                var line2 = "▸ " + ((string?)b?["name"] ?? "tool") + (what.Length > 0 ? ": " + Short(what.Replace('\n', ' '), 70) : "");
-                // consecutive tool steps go into one message
-                if (s.Messages.Count > 0 && s.Messages[^1].Role == "tool")
-                    s.Messages[^1] = new ClaudeMessage("tool", s.Messages[^1].Text + "\n" + line2);
-                else
-                    s.Messages.Add(new ClaudeMessage("tool", line2));
+                // The whole step, like the terminal shows it: what it does + the exact command / file.
+                var name = (string?)blk?["name"] ?? "tool";
+                var input = blk?["input"];
+                var desc = (string?)input?["description"];
+                var cmd = (string?)input?["command"];
+                var detail = cmd != null ? "$ " + cmd
+                    : (string?)input?["file_path"] ?? (string?)input?["path"] ?? (string?)input?["pattern"]
+                      ?? (string?)input?["url"] ?? (string?)input?["query"] ?? (string?)input?["prompt"] ?? "";
+                var text = "▸ " + name + (desc != null ? ": " + desc : "") + (detail.Length > 0 ? "\n" + Short(detail, 600) : "");
+                s.Messages.Add(new ClaudeMessage("tool", text));
             }
         }
     }

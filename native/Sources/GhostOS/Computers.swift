@@ -211,9 +211,69 @@ final class Computers: ObservableObject {
         claudeTask = Task { [weak self] in
             while !Task.isCancelled {
                 if let session { await self?.pollClaude(pc, session) } else { await self?.pollSessions(pc) }
-                try? await Task.sleep(nanoseconds: session == nil ? 3_000_000_000 : 1_500_000_000)
+                try? await Task.sleep(nanoseconds: session == nil ? 3_000_000_000 : 1_000_000_000)
             }
         }
+    }
+
+    // MARK: lens preview for Ghost PC (POST /lens). At most 2 frames a second; a picture is only sent again when it
+    // changed (or every 30 s, so a PC that came online later gets them too).
+    private var lensPending: [LensElement]?
+    private var lensSending = false
+    private var lensSentKeys: [String: String] = [:]
+    private var lensFullAt = Date.distantPast
+
+    func sendLens(_ els: [LensElement]) {
+        lensPending = els
+        guard !lensSending else { return }
+        lensSending = true
+        Task { [weak self] in
+            while let self, let els = self.lensPending {
+                self.lensPending = nil
+                await self.postLens(els)
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            self?.lensSending = false
+        }
+    }
+
+    private func postLens(_ els: [LensElement]) async {
+        let targets = list.filter { online[$0.id] == true }
+        guard !targets.isEmpty else { return }
+        let full = Date().timeIntervalSince(lensFullAt) > 30
+        if full { lensFullAt = Date() }
+        let items: [[String: Any]] = els.map { el in
+            var d: [String: Any] = ["id": el.id, "type": el.kind.rawValue, "x": el.x, "y": el.y, "w": el.w, "h": el.h,
+                                    "border": el.border, "radius": el.radius, "text": el.text ?? ""]
+            if el.kind == .image, let key = el.imageKey {
+                d["key"] = key
+                if full || lensSentKeys[el.id] != key, let png = el.data { d["png"] = png; lensSentKeys[el.id] = key }
+            }
+            return d
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["elements": items]) else { return }
+        for c in targets {
+            guard let u = url(c, "lens") else { continue }
+            var req = URLRequest(url: u, timeoutInterval: 4)
+            req.httpMethod = "POST"
+            req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    /// One-off reads for the boss AI's context (no watching).
+    func fetchSessions(pc: String) async -> [ClaudeSession] {
+        guard let c = computer(pc), let json = await get(c, "claude/sessions"), let raw = json["sessions"],
+              let data = try? JSONSerialization.data(withJSONObject: raw) else { return [] }
+        return (try? JSONDecoder().decode([ClaudeSession].self, from: data)) ?? []
+    }
+
+    func fetchTrading(pc: String) async -> TradingSnapshot? {
+        guard let c = computer(pc), let json = await get(c, "trading"),
+              let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(TradingSnapshot.self, from: data)
     }
 
     private func get(_ c: Computer, _ path: String) async -> [String: Any]? {

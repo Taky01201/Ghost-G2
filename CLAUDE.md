@@ -426,3 +426,26 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
    (no apps, no HID, no Wi-Fi). Alternatives offered: the phone's Remote tab, the ring, a Bluetooth page-turner.
    R1 ring when it arrives (Ghost already treats it like the touchpad).
 9. SideStore (the free Apple ID install expires every 7 days: rerun `xtool dev`).
+
+### Boss AI pop-up + previews + full Claude view: Ghost OS 0.18.0, Ghost PC 0.6.0 (2026-11-27 late night)
+- BOSS AI (BossAI.swift + Lens "boss pop-up"): HOLD anywhere except inside a Claude conversation (there hold = talk
+  to Claude, Taki's wish) → a GHOST panel over the CURRENT screen (drawn into that layout's text area: home body,
+  full text, split left; no page switch) and listening at once; release → sent 1.2 s later. In the panel: hold = speak,
+  tap = glasses keyboard (TYPE ON PHONE inside), swipe = scroll, double tap = close. ChatGPT (phone key, model from
+  Settings) gets the question + the lens text under the panel + context (time, weather, calendar, batteries,
+  settings, documents, open document's markers, chats, computers, Claude sessions + TradingBuddy of online PCs) and
+  tools: open_screen / open_document / open_chatgpt_chat / open_claude_session / open_trading / jump_to_marker /
+  set_setting. With actions it goes there and closes; otherwise the answer stays in the panel. It can NOT send prompts
+  to Claude (on purpose: misheard voice + bypass permissions). Hold in a document no longer opens the >> menu (ask the
+  boss "go to <marker>"). NOT tested on the glasses yet.
+- Claude view: Ghost PC 0.5.1 sends every step: "▸ Tool: description" + "$ full command" / file path, and the OUTPUT
+  ("result", last 15 lines / 1500 chars, ✗ when it failed). Steps are separate messages now (merged ones never reached
+  the phone because it only fetches new messages). Phone polls every 1 s. Real time = per finished step.
+- Preview 1:1 (LensPreview.swift): the Remote tab shows what the lens shows (from the exact elements sent); the phone
+  also POSTs frames to online Ghost PCs (/lens, ≤2/s, pictures only when changed or every 30 s) and the Ghost PC window
+  draws them (LensView.cs). Font differs (system / Segoe UI), positions and line breaks are real.
+- WINDOWS RESTART BROKE THE iPHONE INSTALL: WSL's vEthernet adapter gets a new id at boot, and the old firewall rule
+  "WSL" was bound to the old one → WSL couldn't reach the usbmuxd port proxy (172.25.240.1:27015). Fixed for good with
+  a port rule: "WSL iPhone relay (usbmuxd 27015)", inbound TCP 27015 from 172.16.0.0/12. Check: in WSL
+  `bash -c "</dev/tcp/$(ip route list default | awk '{print $3}')/27015"`.
+- Nokia side project parked (C:\Claude\NokiaRE\README.md): firmware read out, boot ROM locked, kamakiri tries pending.

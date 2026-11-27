@@ -197,6 +197,11 @@ final class Lens {
         }
 
         if glasses.compose != nil { composeAction(action, gesture: gesture); return }
+        if bossPanel != nil { bossPanelAction(action); return }
+        // HOLD anywhere = the boss AI pop-up; inside a Claude conversation hold stays "talk to Claude" (Taki).
+        if action == "hold", menu == nil {
+            if case .claude = screen {} else { openBoss(speak: true); return }
+        }
 
         if var m = menu {
             switch action {
@@ -407,18 +412,23 @@ final class Lens {
             t.version = version
             var lines: [String] = []
             var heads: [Int] = []
-            func block(_ label: String?, _ body: String) {
-                if !lines.isEmpty { lines.append("") }
+            var lastRole = ""
+            func block(_ label: String?, _ body: String, gap: Bool = true) {
+                if !lines.isEmpty && gap { lines.append("") }
                 if let label { heads.append(lines.count); lines.append(label) }
                 lines += Glyph.wrap(body, maxW: Self.fullWrapW)
             }
             for (i, m) in pcs.claudeMessages.enumerated() {
                 if i == pcs.claudeMessages.count - 1 { t.newest = lines.count + (lines.isEmpty ? 0 : 1) }
+                let step = lastRole == "tool" || lastRole == "result"
                 switch m.role {
                 case "user": block("YOU", m.text)
-                case "tool": block(nil, m.text)
+                case "tool": block(nil, m.text, gap: !step)
+                case "result":   // a step's output, indented like a terminal
+                    block(nil, m.text.split(separator: "\n", omittingEmptySubsequences: false).map { "   " + $0 }.joined(separator: "\n"), gap: false)
                 default: block("CLAUDE", plainText(m.text))
                 }
+                lastRole = m.role
             }
             if pcs.claudeRunning { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("CLAUDE", "Working...") }
             if let e = pcs.claudeError { t.newest = lines.count + (lines.isEmpty ? 0 : 1); block("NOT SENT", e) }
@@ -571,6 +581,194 @@ final class Lens {
         refresh()
     }
 
+    // MARK: the boss AI pop-up (BossAI.swift)
+    // Hold anywhere (not in a Claude chat): a GHOST panel over the current screen, listening at once.
+    // In the panel: hold = speak, tap = glasses keyboard (with TYPE ON PHONE), swipe = scroll the answer,
+    // double tap = close. It only changes the screen when asked to ("open ...").
+
+    private struct BossPanel {
+        var question = ""
+        var answer = ""
+        var thinking = false
+        var scroll = 0
+    }
+    private var bossPanel: BossPanel?
+    private var overlayOff = false
+
+    private func openBoss(speak: Bool) {
+        if bossPanel == nil { bossPanel = BossPanel() }
+        glasses.compose = Compose(title: "GHOST", mode: speak ? .voice : .glasses, pc: "", session: "", boss: true)
+        kbGroup = nil
+        kbSel = 0
+        if speak { glasses.startListening() }
+        render()
+    }
+
+    private func bossPanelAction(_ action: String) {
+        switch action {
+        case "hold": openBoss(speak: true)
+        case "select": openBoss(speak: false)
+        case "down": bossPanel?.scroll += 3
+        case "up":
+            let s = bossPanel?.scroll ?? 0
+            bossPanel?.scroll = max(0, s - 3)
+        case "back": bossPanel = nil; refresh(); return
+        default: break
+        }
+        render()
+    }
+
+    /// The pop-up's lines for a text area of n lines and the given width.
+    private func bossLines(_ n: Int, _ w: Int) -> [String] {
+        if let c = glasses.compose, c.boss {
+            if c.mode == .glasses && !c.listening {
+                let list = kbItems(c)
+                kbSel = min(kbSel, max(0, list.count - 1))
+                return ["> " + Glyph.tail(c.text, w - 30) + "_"] + listLines(list.map(\.label), key: "kb", sel: kbSel, visible: n - 1, width: w)
+            }
+            let status = c.listening ? "LISTENING...  RELEASE: ASK" : c.mode == .phone ? "TYPING ON THE PHONE...  TAP: ASK" : "TAP: ASK   2x TAP: CANCEL"
+            let words = Glyph.wrap(c.text.isEmpty ? (c.listening ? "(speak now)" : "") : c.text, maxW: w)
+            return ["GHOST"] + Array(words.suffix(n - 2)) + [status]
+        }
+        guard var p = bossPanel else { return [] }
+        var lines = p.question.isEmpty ? [] : [Glyph.fit("YOU: " + p.question, w)]
+        let answer = p.thinking ? ["Thinking..."] : Glyph.wrap(p.answer.isEmpty ? "Hold to ask Ghost anything." : p.answer, maxW: w)
+        let room = n - lines.count - 1
+        p.scroll = min(p.scroll, max(0, answer.count - room))
+        bossPanel?.scroll = p.scroll
+        lines += answer.dropFirst(p.scroll).prefix(room)
+        let more = p.scroll + room < answer.count ? "▼ " : ""
+        lines.append(Glyph.fit(more + "HOLD: SPEAK  TAP: TYPE  2x TAP: CLOSE", w))
+        return lines
+    }
+
+    private func askBoss(_ question: String) {
+        bossPanel = BossPanel(question: question, answer: "", thinking: true, scroll: 0)
+        render()
+        let screenText = lensText()
+        Task {
+            let context = await bossContext(screenText: screenText)
+            do {
+                let (answer, actions) = try await BossAI.ask(question, context: context, key: library.apiKey, model: library.model)
+                glasses.note("boss: \(actions.count) action(s)")
+                bossPanel?.thinking = false
+                bossPanel?.answer = answer
+                if !actions.isEmpty {
+                    for a in actions { performBoss(a) }
+                    bossPanel = nil   // it went where you asked; the answer is in the phone log
+                    glasses.note("boss: " + answer)
+                    refresh()
+                    return
+                }
+            } catch {
+                bossPanel?.thinking = false
+                bossPanel?.answer = error.localizedDescription
+            }
+            render()
+        }
+    }
+
+    /// What the lens shows under the pop-up, as text (what the boss "sees").
+    private func lensText() -> String {
+        overlayOff = true
+        defer { overlayOff = false }
+        return baseElements().compactMap { $0.kind == .text ? $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private var bossSessions: [(pc: String, computer: String, s: ClaudeSession)] = []
+
+    private func bossContext(screenText: String) async -> String {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
+        var out = ["Now: " + f.string(from: Date()), "Screen: " + screen.key, "The glasses show:\n" + screenText]
+        if let w = weather {
+            out.append("Weather (Budapest): \(w.temperature)°C \(w.summary), low \(w.low)° high \(w.high)°"
+                + (w.rainChance.map { ", rain \($0)%" } ?? "") + (w.sunset.map { ", sunset \($0)" } ?? ""))
+        }
+        out.append("Next events: " + glasses.calendar.lines(max: 5).joined(separator: "; "))
+        out.append("Glasses battery: " + (glasses.info.battery.map { "\($0)%" } ?? "?") + ", phone battery: " + Self.phoneBattery()
+                   + ", notifications " + (glasses.notificationsOn ? "on" : "off") + ", reading mode " + glasses.readMode)
+        out.append("Documents: " + library.docs.prefix(40).map(\.name).joined(separator: " | "))
+        if case let .reader(id) = screen, let t = currentText() {
+            out.append("Open document: " + (library.doc(id)?.name ?? "") + "; markers: " + t.jumps.map(\.label).joined(separator: " | "))
+        }
+        out.append("ChatGPT chats: " + library.convos.prefix(20).map(\.title).joined(separator: " | "))
+        let pcs = glasses.computers
+        bossSessions = []
+        for c in pcs.list {
+            let on = pcs.online[c.id] == true
+            out.append("Computer \(c.name): " + (on ? "online" : "offline"))
+            guard on else { continue }
+            let sessions = await pcs.fetchSessions(pc: c.id)
+            bossSessions += sessions.map { (c.id, c.name, $0) }
+            if !sessions.isEmpty {
+                out.append("  Claude sessions on \(c.name): " + sessions.map { $0.title + ($0.busy ? " (working)" : "") }.joined(separator: " | "))
+            }
+            if let t = await pcs.fetchTrading(pc: c.id) {
+                var line = "  TradingBuddy on \(c.name): NinjaTrader \(t.ninjaTrader)"
+                for a in t.accounts { line += "; \(a.name) today \(a.today)" + (a.locked.map { " LOCKED: \($0)" } ?? "") }
+                for o in t.open { line += "; open \(o.instrument ?? "") \(o.direction ?? "") \(o.qty) P&L \(o.net) R \(o.r)" }
+                if let card = t.card {
+                    line += "; bias \(card.bias ?? "?"), regime \(card.regime ?? "?"), HTF bias \(card.htf ?? "?"), ATR \(card.speed ?? "?"), news \(card.news ?? "?"), fit \(card.fit ?? "?")"
+                }
+                out.append(line)
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+
+    private func performBoss(_ a: BossAction) {
+        func find<T>(_ items: [T], _ name: (T) -> String, _ q: String) -> T? {
+            let q = q.lowercased()
+            return items.first { name($0).lowercased() == q } ?? items.first { name($0).lowercased().contains(q) }
+                ?? items.first { q.contains(name($0).lowercased()) }
+        }
+        let pcs = glasses.computers
+        func pcId(_ name: String?) -> String? {
+            if let name, let c = find(pcs.list, { $0.name }, name) { return c.id }
+            return pcs.list.first { pcs.online[$0.id] == true }?.id
+        }
+        menu = nil
+        switch a {
+        case let .openScreen(s):
+            switch s {
+            case "apps": stack = [.welcome, .apps]
+            case "documents": stack = [.welcome, .apps, .docs]
+            case "chatgpt": stack = [.welcome, .apps, .chats]
+            case "pc": stack = [.welcome, .apps, .pcs]
+            case "settings": stack = [.welcome, .apps, .settings]
+            case "glasses_info": stack = [.welcome, .apps, .settings, .glassesInfo]
+            default: stack = [.welcome]
+            }
+        case let .openDocument(n):
+            if let d = find(library.docs, { $0.name }, n) { stack = [.welcome, .apps, .docs, .reader(d.id)] }
+        case let .openChat(t):
+            if let c = find(library.convos, { $0.title }, t) { stack = [.welcome, .apps, .chats, .convo(c.id)] }
+        case let .openClaude(computer, title):
+            let pool = computer.flatMap { c in bossSessions.filter { $0.computer.lowercased() == c.lowercased() } } ?? bossSessions
+            if let hit = find(pool.isEmpty ? bossSessions : pool, { $0.s.title }, title) {
+                stack = [.welcome, .apps, .pcs, .pc(hit.pc), .claudes(hit.pc), .claude(hit.pc, hit.s.id)]
+            }
+        case let .openTrading(computer):
+            if let id = pcId(computer) { stack = [.welcome, .apps, .pcs, .pc(id), .trading(id)] }
+        case let .jumpToMarker(m):
+            if let t = currentText(), let j = find(t.jumps, { $0.label }, m) {
+                t.top = scrollMode ? j.line : t.pages[Paging.pageOf(t.pages, line: j.line)]
+                moved(t)
+            }
+        case let .setSetting(name, value):
+            let v = value.lowercased()
+            if name == "notifications" {
+                glasses.notificationsOn = v.hasPrefix("on") || v == "true" || v == "yes"
+                glasses.applyNotifications()
+            } else if name == "reading_mode" {
+                glasses.readMode = v.hasPrefix("scroll") ? "scroll" : "page"
+                text = nil
+            }
+        }
+    }
+
     // MARK: writing a prompt (voice / phone keyboard)
 
     private func startCompose(_ mode: Compose.Mode, pc: String, session: String) {
@@ -677,6 +875,13 @@ final class Lens {
             glasses.startListening()
         case "release":
             glasses.stopListening()
+            if c.boss {
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)   // let the final words arrive
+                    guard let self, let now = self.glasses.compose, now.boss, !now.listening else { return }
+                    self.sendCompose()
+                }
+            }
         case "select":
             if c.listening { glasses.stopListening() } else { sendCompose() }
         case "back":
@@ -693,6 +898,7 @@ final class Lens {
         let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         glasses.cancelCompose()
+        if c.boss { askBoss(text); return }
         if let path = c.startIn {
             if text.lowercased().hasPrefix("claude") { runClaudeStart(pc: c.pc, path: path) }
             else { startError = "Only \"claude ...\" can be started from here (for now)."; render() }
@@ -816,7 +1022,7 @@ final class Lens {
     /// moved late). Changing this needs a page reset (a short blink).
     private var captureOn = false
     private func needsCapture(_ layout: Layout) -> Bool {
-        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil else { return false }
+        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil, bossPanel == nil else { return false }
         switch screen {
         case .reader, .convo, .claude: return true
         default: return false
@@ -827,13 +1033,32 @@ final class Lens {
         guard active, !switching else { return }
         // the keyboard / a menu opened or closed over a reading screen in Scroll mode: switch the touch box first
         if needsCapture(layout) != captureOn { refresh(); return }
-        guard let frame = sender.diff(elements()) else { return }
+        let els = elements()
+        glasses.lensPreview = els            // the phone's live preview
+        glasses.computers.sendLens(els)      // and Ghost PC's
+        guard let frame = sender.diff(els) else { return }
         let ids = frame.elements.compactMap { $0["id"] as? String }.joined(separator: ",")
         LogFile.append("scene \(screen.key): [\(ids)]" + (frame.removed.isEmpty ? "" : " removed \(frame.removed)") + (frame.replay ? " REPLAY" : ""))
         glasses.sdk.displayScene(appId: "ghost", elements: frame.elements, removed: frame.removed, replay: frame.replay)
     }
 
     private func elements() -> [LensElement] {
+        let base = baseElements()
+        guard !overlayOff, bossPanel != nil || glasses.compose?.boss == true else { return base }
+        let clock = Self.clock()
+        return base.map { el in
+            switch (layout, el.id) {
+            case (.home, "body"): return el.withText(bossLines(5, Self.homeWrapW).joined(separator: "\n"))
+            case (.full, "head"), (.split, "head"): return el.withText(Glyph.spread("GHOST", clock, Self.fullWrapW))
+            case (.full, "text"): return el.withText(bossLines(Self.fullLines, Self.fullWrapW).joined(separator: "\n"))
+            case (.split, "left"): return el.withText(bossLines(Self.fullLines, Self.leftW).joined(separator: "\n"))
+            case (.split, "right"): return el.withText(" ")
+            default: return el
+            }
+        }
+    }
+
+    private func baseElements() -> [LensElement] {
         let clock = Self.clock()
         shownMinute = clock
         switch layout {

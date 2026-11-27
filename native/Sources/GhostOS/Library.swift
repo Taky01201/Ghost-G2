@@ -244,7 +244,7 @@ enum OpenAI {
                            body: nil, timeout: 15)
     }
 
-    private static func call(key: String, path: String, body: [String: Any]?, timeout: TimeInterval) async throws -> Data {
+    static func call(key: String, path: String, body: [String: Any]?, timeout: TimeInterval) async throws -> Data {
         guard !key.isEmpty else { throw GhostError("No OpenAI key yet. Add it in the Settings tab.") }
         var req = URLRequest(url: api.appendingPathComponent(path), timeoutInterval: timeout)
         req.httpMethod = body == nil ? "GET" : "POST"
