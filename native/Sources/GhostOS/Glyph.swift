@@ -50,6 +50,14 @@ enum Glyph {
         return s + "..."
     }
 
+    /// The END of a string that fits (a text cursor showing the latest typed words).
+    static func tail(_ text: String, _ maxW: Int) -> String {
+        if width(text) <= maxW { return text }
+        var s = Substring(text)
+        while !s.isEmpty && width("...") + width(s) > maxW { s = s.dropFirst() }
+        return "..." + s
+    }
+
     /// "left ........ right" filled with spaces to the pixel width.
     static func spread(_ left: String, _ right: String, _ maxW: Int) -> String {
         if right.isEmpty { return fit(left, maxW) }

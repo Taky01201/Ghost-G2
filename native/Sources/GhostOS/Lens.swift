@@ -209,7 +209,7 @@ final class Lens {
             if action == "down" || action == "select" { push(.apps) }
         case .trading:
             if action == "back" { pop() }
-        case .reader, .convo:
+        case .reader, .convo, .claude:
             textAction(action)
         default:
             listAction(action)
@@ -470,7 +470,7 @@ final class Lens {
         if action == "back" { pop(); return }
         if case let .claude(pc, session) = t.screen {
             if action == "hold" { startCompose(.voice, pc: pc, session: session); return }
-            if action == "select" && atEnd(t) { startCompose(.phone, pc: pc, session: session); return }
+            if action == "select" { startCompose(.glasses, pc: pc, session: session); return }
         }
         if action == "hold" { openReadingMenu(t); return }
         let endAction = { [unowned self] in
@@ -503,7 +503,10 @@ final class Lens {
     private func startCompose(_ mode: Compose.Mode, pc: String, session: String) {
         let title = glasses.computers.claudeSessions.first { $0.id == session }?.title ?? "Claude"
         glasses.compose = Compose(title: title, mode: mode, pc: pc, session: session)
-        if mode == .voice { glasses.startListening() } else { PhoneNotify.typePrompt(title) }
+        kbGroup = nil
+        kbSel = 0
+        if mode == .voice { glasses.startListening() }
+        if mode == .phone { PhoneNotify.typePrompt(title) }
         render()
     }
 
@@ -513,8 +516,87 @@ final class Lens {
         render()
     }
 
+    // The glasses keyboard (from the Even Hub Ghost): a list you move through with swipes and pick with a tap.
+    // Letters come in groups (tap a group, then a letter); word suggestions; "Type on phone" switches to the phone.
+    private static let kbGroups = ["abcde", "fghij", "klmno", "pqrst", "uvwxyz", "?.,!'-", "0123456789"]
+    private static let kbDict = ("what is this the a an and are any can could do does how i in it me my of on or please say says " +
+        "should tell that to translate when where which who why will with you your mean means explain simply today tomorrow " +
+        "time meeting note remind read see answer question problem help need trading trade market news price risk summary " +
+        "write message idea ideas good best more less about from for have has was were fix build check run open file code " +
+        "test commit push glasses ghost claude change add remove make show").split(separator: " ").map(String.init)
+    private var kbGroup: String?
+    private var kbSel = 0
+
+    private func kbItems(_ c: Compose) -> [ListItem] {
+        if let g = kbGroup {
+            return g.map { ch in ListItem(label: String(ch)) { [unowned self] in kbType(String(ch)) } }
+                + [ListItem(label: "‹ letter groups") { [unowned self] in kbGroup = nil; kbSel = 0 }]
+        }
+        var out: [ListItem] = []
+        let draft = c.text
+        if !draft.trimmingCharacters(in: .whitespaces).isEmpty { out.append(ListItem(label: "SEND") { [unowned self] in sendCompose() }) }
+        out.append(ListItem(label: "TYPE ON PHONE") { [unowned self] in
+            glasses.compose?.mode = .phone
+            PhoneNotify.typePrompt(glasses.compose?.title ?? "")
+        })
+        for w in kbSuggest(draft) {
+            out.append(ListItem(label: "word: " + w) { [unowned self] in kbInsertWord(w) })
+        }
+        for g in Self.kbGroups {
+            out.append(ListItem(label: g.map(String.init).joined(separator: " ")) { [unowned self] in kbGroup = g; kbSel = 0 })
+        }
+        out.append(ListItem(label: "space") { [unowned self] in glasses.compose?.text += " " })
+        out.append(ListItem(label: "delete") { [unowned self] in _ = glasses.compose?.text.popLast() })
+        return out
+    }
+
+    private func kbStartOfSentence(_ d: String) -> Bool {
+        let t = d.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty || t.last.map { ".?!".contains($0) } == true
+    }
+
+    private func kbType(_ ch: String) {
+        guard let d = glasses.compose?.text else { return }
+        glasses.compose?.text = d + (kbStartOfSentence(d) ? ch.uppercased() : ch)
+        kbGroup = nil
+        kbSel = 0
+    }
+
+    private func kbSuggest(_ draft: String) -> [String] {
+        if draft.trimmingCharacters(in: .whitespaces).isEmpty { return ["What", "How", "Explain"] }
+        let part = draft.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init)?.lowercased() ?? ""
+        if part.isEmpty { return ["the", "this", "it"] }
+        return Array(Self.kbDict.filter { $0.hasPrefix(part) && $0 != part }.prefix(3))
+    }
+
+    private func kbInsertWord(_ w: String) {
+        guard let d = glasses.compose?.text else { return }
+        let part = d.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let before = String(d.dropLast(part.count))
+        let word = kbStartOfSentence(before) ? w.prefix(1).uppercased() + w.dropFirst() : w
+        glasses.compose?.text = before + word + " "
+        kbSel = 0
+    }
+
     private func composeAction(_ action: String, gesture: String) {
         guard var c = glasses.compose else { return }
+        if c.mode == .glasses && !c.listening {
+            let list = kbItems(c)
+            switch action {
+            case "down": kbSel = (kbSel + 1) % max(1, list.count)
+            case "up": kbSel = (kbSel - 1 + list.count) % max(1, list.count)
+            case "select": list[safe: min(kbSel, list.count - 1)]?.act()
+            case "back":
+                if kbGroup != nil { kbGroup = nil; kbSel = 0 }
+                else if !c.text.isEmpty { _ = glasses.compose?.text.popLast() }
+                else { glasses.cancelCompose() }
+            case "hold":
+                glasses.startListening()
+            default: break
+            }
+            render()
+            return
+        }
         switch action {
         case "hold":
             c.mode = .voice
@@ -670,11 +752,20 @@ final class Lens {
     private func fullElements(clock: String) -> [LensElement] {
         var head = ""
         var body = ""
-        if let c = glasses.compose {
+        if let c = glasses.compose, c.mode == .glasses, !c.listening {
+            head = Glyph.spread("PROMPT → " + c.title, clock, Self.fullWrapW)
+            let typed = "> " + Glyph.tail(c.text, Self.fullWrapW - 30) + "_"
+            let list = kbItems(c)
+            kbSel = min(kbSel, max(0, list.count - 1))
+            body = ([typed] + listLines(list.map(\.label), key: "kb", sel: kbSel, visible: Self.fullLines - 1, width: Self.fullWrapW))
+                .joined(separator: "\n")
+        } else if let c = glasses.compose {
             head = Glyph.spread("PROMPT → " + c.title, clock, Self.fullWrapW)
             let wrapped = Glyph.wrap(c.text.isEmpty ? (c.mode == .voice ? "(speak now)" : "(type on your phone)") : c.text,
                                      maxW: Self.fullWrapW)
-            let status = c.listening ? "LISTENING...   RELEASE / TAP: STOP" : "TAP: SEND   HOLD: SPEAK   DOUBLE TAP: CANCEL"
+            let status = c.listening ? "LISTENING...   RELEASE / TAP: STOP"
+                : c.mode == .phone ? "TYPING ON THE PHONE...   TAP: SEND   DOUBLE TAP: CANCEL"
+                : "TAP: SEND   HOLD: SPEAK   DOUBLE TAP: CANCEL"
             body = (wrapped.suffix(Self.fullLines - 2) + ["", status]).joined(separator: "\n")
         } else if let m = menu {
             head = Glyph.spread(m.title, clock, Self.fullWrapW)

@@ -10,11 +10,13 @@ import UIKit
 import UserNotifications
 
 struct Compose: Equatable {
-    enum Mode { case phone, voice }
+    enum Mode { case glasses, phone, voice }
     var title: String
     var text: String = ""
     var mode: Mode
     var listening = false
+    /// What was written before voice started (voice text is added after it).
+    var voiceBase = ""
     /// Where it goes: (computer id, Claude session id).
     var pc: String
     var session: String
