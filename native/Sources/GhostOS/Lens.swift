@@ -55,7 +55,11 @@ final class Lens {
     /// home = status strip + 5-line body; full = head + 8-line text (reading); split = head + two columns (trading).
     /// picture = a document page drawn as a picture (text sizes other than Normal): head line + one 400x200 picture
     /// (the driver tiles it into 4 x 200x100, the G2's limit).
-    private enum Layout { case home, full, split, picture }
+    /// reading = documents in the glasses' font: ONE text box over the whole lens (no title, no time; Taki: "fill it
+    /// fully"), 10 lines of 556 px. The chapters menu / Ghost panel draw into the same box (no page switch).
+    private enum Layout { case home, full, split, picture, reading }
+    private static let readLines = 10
+    private static let readWrapW = 556
 
     // Document text sizes (Taki, 2026-11-27: only documents, set in the chapters menu). Normal = the glasses' own font.
     private static let textSizes: [(id: String, label: String, px: CGFloat)] = [
@@ -97,6 +101,7 @@ final class Lens {
         switch s {
         case .trading: .split
         case .reader where picturePx != nil && menu == nil && glasses.compose == nil && bossPanel == nil: .picture
+        case .reader: .reading
         case .reader, .convo, .claude, .folders, .claudeStart: .full
         default: .home
         }
@@ -459,10 +464,10 @@ final class Lens {
             t.version = version
             t.picturePx = px
             let l = DocParser.layout(doc) { para in
-                px.map { Self.pictureWrap(para, px: $0, maxW: CGFloat(Self.picW - 12)) } ?? Glyph.wrap(para, maxW: Self.fullWrapW)
+                px.map { Self.pictureWrap(para, px: $0, maxW: CGFloat(Self.picW - 12)) } ?? Glyph.wrap(para, maxW: Self.readWrapW)
             }
             t.lines = l.lines
-            let perPage = px.map { max(1, Int(CGFloat(Self.picH - 8) / ($0 * 1.25).rounded())) } ?? Self.fullLines
+            let perPage = px.map { max(1, Int(CGFloat(Self.picH - 8) / ($0 * 1.25).rounded())) } ?? Self.readLines
             t.pages = Paging.paginate(l.lines, per: perPage, headings: l.heads.map(\.line))
             t.perPage = perPage
             t.jumps = l.heads.filter { $0.h == DocParser.markerHeading }.map { ("» " + $0.t, $0.line) }
@@ -1188,7 +1193,7 @@ final class Lens {
         // every swipe still comes through, and opening it is a plain text update instead of a page rebuild (Taki: "make
         // it instant", 0.19.2). Other overlays (keyboard, boss panel) still switch the touch box.
         let chaptersMenu: Bool = { if case .reader = screen { return menu != nil } else { return false } }()
-        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil || chaptersMenu, bossPanel == nil else { return false }
+        guard layout == .full || layout == .reading, scrollMode, glasses.compose == nil, menu == nil || chaptersMenu, bossPanel == nil else { return false }
         switch screen {
         case .reader, .convo, .claude: return true
         default: return false
@@ -1217,6 +1222,7 @@ final class Lens {
             case (.home, "body"): return el.withText(bossLines(5, Self.homeWrapW).joined(separator: "\n"))
             case (.full, "head"), (.split, "head"): return el.withText(Glyph.spread("GHOST", clock, Self.fullWrapW))
             case (.full, "text"): return el.withText(bossLines(Self.fullLines, Self.fullWrapW).joined(separator: "\n"))
+            case (.reading, "text"): return el.withText(bossLines(Self.readLines, Self.readWrapW).joined(separator: "\n"))
             case (.split, "left"): return el.withText(bossLines(Self.fullLines, Self.leftW).joined(separator: "\n"))
             case (.split, "right"): return el.withText(" ")
             default: return el
@@ -1232,7 +1238,41 @@ final class Lens {
         case .split: return splitElements(clock: clock)
         case .home: return homeElements(clock: clock)
         case .picture: return pictureElements(clock: clock)
+        case .reading: return readingElements(clock: clock)
         }
+    }
+
+    /// READING layout: one full-screen text box. Pages: 10 lines, the page number right-aligned on the last line only
+    /// when it fits there (it never takes a line of text). Scroll: a long part the glasses scroll themselves.
+    private func readingElements(clock: String) -> [LensElement] {
+        var body = ""
+        if let m = menu {
+            let s = min(m.sel, max(0, m.items.count - 1))
+            body = ([Glyph.spread(m.title, clock, Self.readWrapW)]
+                    + listLines(m.items.map(\.label), key: "menu", sel: s, visible: Self.readLines - 1, width: Self.readWrapW))
+                .joined(separator: "\n")
+        } else if let t = currentText() {
+            if scrollMode {
+                t.top = min(t.top, max(0, t.lines.count - 1))
+                body = t.lines.isEmpty ? "" : t.lines[t.top ..< partEnd(t, from: t.top)].joined(separator: "\n")
+            } else {
+                let p = Paging.pageOf(t.pages, line: t.top)
+                let from = min(t.pages[p], t.lines.count)
+                let to = min(p + 1 < t.pages.count ? t.pages[p + 1] : t.lines.count, from + Self.readLines)
+                var lines = Array(t.lines[from ..< max(from, to)])
+                while lines.count < Self.readLines { lines.append("") }
+                let mark = "\(p + 1)/\(t.pages.count)"
+                let last = lines[Self.readLines - 1]
+                if Glyph.width(last) + Glyph.width(mark) + 24 <= Self.readWrapW {
+                    lines[Self.readLines - 1] = last.isEmpty
+                        ? String(repeating: " ", count: max(1, (Self.readWrapW - Glyph.width(mark)) / max(1, Glyph.width(" ")))) + mark
+                        : Glyph.spread(last, mark, Self.readWrapW)
+                }
+                body = lines.joined(separator: "\n")
+            }
+            body = body.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        }
+        return [.text("text", 0, 0, 576, 288, body.isEmpty ? " " : body)]
     }
 
     /// PICTURE layout: the head line (text) + the page as one 400x200 picture in the middle of the lens.
