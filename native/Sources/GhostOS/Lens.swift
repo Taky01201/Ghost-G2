@@ -21,8 +21,8 @@ final class Lens {
     private var library: Library { glasses.library }
 
     enum Screen: Equatable {
-        case welcome, apps, settings, glassesInfo, docs, chats
-        case reader(String), convo(String)
+        case welcome, apps, settings, glassesInfo, docs, chats, pcs
+        case reader(String), convo(String), pc(String)
 
         var key: String {
             switch self {
@@ -32,6 +32,8 @@ final class Lens {
             case .glassesInfo: "glasses"
             case .docs: "docs"
             case .chats: "chats"
+            case .pcs: "pcs"
+            case let .pc(id): "pc:" + id
             case let .reader(id): "reader:" + id
             case let .convo(id): "convo:" + id
             }
@@ -209,6 +211,7 @@ final class Lens {
             return [
                 ListItem(label: "Documents") { [unowned self] in push(.docs) },
                 ListItem(label: "ChatGPT") { [unowned self] in push(.chats) },
+                ListItem(label: "PC") { [unowned self] in push(.pcs) },
                 ListItem(label: "Settings") { [unowned self] in push(.settings) },
             ]
         case .settings:
@@ -235,8 +238,30 @@ final class Lens {
             return library.convos.map { c in
                 ListItem(label: (c.pending ? "… " : "") + c.title) { [unowned self] in push(.convo(c.id)) }
             }
+        case .pcs:
+            let pcs = glasses.computers
+            if pcs.list.isEmpty { return [ListItem(label: "(pair a computer: phone → Settings → Computers)") {}] }
+            return pcs.list.map { c in
+                let on = pcs.online[c.id] == true
+                return ListItem(label: c.name.uppercased() + "     " + (on ? "CONNECTED" : "waiting...")) { [unowned self] in push(.pc(c.id)) }
+            }
+        case let .pc(id):
+            let pcs = glasses.computers
+            guard pcs.online[id] == true else { return [] }
+            return (pcs.modules[id] ?? []).map { m in
+                ListItem(label: m.title + (m.status.isEmpty ? "" : "   (" + m.status + ")")) {}
+            }
         default:
             return []
+        }
+    }
+
+    /// A computer came online / went away, or its modules changed.
+    func computersChanged() {
+        guard active else { return }
+        switch screen {
+        case .pcs, .pc: render()
+        default: break
         }
     }
 
@@ -564,6 +589,15 @@ final class Lens {
                 "NOTIFICATIONS " + (glasses.notificationsOn ? "ON" : "OFF"),
                 "",
                 "▼ APPS                                GHOST \(ghostVersion)",
+            ]
+        case let .pc(id) where glasses.computers.online[id] != true:
+            let name = glasses.computers.computer(id)?.name.uppercased() ?? "PC"
+            body = [
+                "WAITING FOR \(name)...",
+                "",
+                "Open Ghost PC on that computer",
+                "(Tailscale on, on both).",
+                "DOUBLE TAP: BACK",
             ]
         case .glassesInfo:
             let i = glasses.info

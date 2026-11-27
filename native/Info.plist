@@ -8,6 +8,14 @@
     <string>Ghost OS connects to your Even G2 glasses over Bluetooth.</string>
     <key>NSCameraUsageDescription</key>
     <string>Ghost OS takes photos for your ChatGPT questions.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- Ghost PC is reached by plain http over Tailscale (100.x addresses); Tailscale itself encrypts it. -->
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Ghost OS connects to Ghost PC on your own computers.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

@@ -15,6 +15,7 @@ struct ContentView: View {
             SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .environmentObject(glasses.library)
+        .environmentObject(glasses.computers)
     }
 }
 
@@ -297,12 +298,53 @@ struct CameraPicker: UIViewControllerRepresentable {
 
 struct SettingsTab: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var computers: Computers
     @State private var key = ""
     @State private var check = ""
+    @State private var pcAddress = ""
+    @State private var pcCode = ""
+    @State private var pairing = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    ForEach(computers.list) { c in
+                        VStack(alignment: .leading) {
+                            Text(c.name)
+                            Text(computers.online[c.id] == true ? "Connected" : (computers.lastError[c.id] ?? "Waiting..."))
+                                .font(.caption)
+                                .foregroundStyle(computers.online[c.id] == true ? .green : .secondary)
+                            Text(c.address).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { idx in idx.map { computers.list[$0].id }.forEach(computers.remove) }
+                    TextField("Tailscale address (100.x.y.z)", text: $pcAddress)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Pairing code from Ghost PC", text: $pcCode)
+                        .keyboardType(.numberPad)
+                    Button("Pair this computer") {
+                        pairing = "Pairing..."
+                        Task {
+                            do {
+                                try await computers.pair(address: pcAddress, code: pcCode)
+                                pairing = "Paired."
+                                pcAddress = ""
+                                pcCode = ""
+                            } catch {
+                                pairing = error.localizedDescription
+                            }
+                        }
+                    }
+                    .disabled(pcAddress.isEmpty || pcCode.count < 6)
+                    if !pairing.isEmpty { Text(pairing).font(.footnote) }
+                } header: {
+                    Text("Computers")
+                } footer: {
+                    Text("Open Ghost PC on the computer: it shows its Tailscale address and a 6-digit code. Tailscale must be on, on the computer and on this iPhone. On the glasses: Apps → PC.")
+                }
                 Section {
                     SecureField("OpenAI API key (sk-...)", text: $key)
                         .textInputAutocapitalization(.never)

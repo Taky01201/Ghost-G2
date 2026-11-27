@@ -334,3 +334,21 @@ everywhere, no Even app). Decisions and findings:
   Not investigated; ask Taki whether they were on the charger.
 Next (ask Taki): AI conversations content, hold → AI verified, ring; then the proposed order (reader, ChatGPT +
 photos, voice, TradingBuddy, SideStore).
+
+### 0.9.0 → 0.10.0 + Ghost PC 0.1.0 (2026-11-27 evening), tested by Taki on the real G2
+- 0.9.0 ("everything works"): Apps = Documents, ChatGPT, PC, Settings. Two lens layouts (Lens.swift): HOME (status strip
+  + 5-line body) and FULL (head + 8 lines) for reading; a layout change = `sdk.ghostResetPage` (fork ghost.10: shutdown,
+  wait for the firmware's system_exit, ignore it + the dashboard-close, then the app sends a replay frame). Scroll mode:
+  the "text" element takes the touches (fork ghost.10 `captureElementId`), the glasses scroll it themselves.
+  Reader = Docs.swift (txt/md/PDFKit, ">>" markers), ChatGPT = Library.swift (key in Keychain, chats in
+  Documents/chats/*.json), phone app = PhoneViews.swift (tabs Glasses / Documents / ChatGPT / Settings).
+  Text sizes (picture text) NOT built: ~5-8 s per page over this link; Taki was told.
+- Ghost PC (pc/GhostPC, C# .NET 10 WinForms + Kestrel, no NuGet): window shows Tailscale address + 6-digit pairing code;
+  API on port 7777 answers only 100.64.0.0/10 + loopback; /pair (code → token, %APPDATA%\GhostPC\config.json),
+  /hello (name + modules). Build: `dotnet build -c Release` in pc/GhostPC. Taki's laptop "Boss" = 100.115.160.126.
+- Ghost OS 0.10.0: Computers.swift polls /hello every 3 s (token in Keychain "pc-<id>"); phone Settings → Computers
+  (pair); lens Apps → PC → list (CONNECTED / waiting) → modules. Info.plist: NSAllowsArbitraryLoads (plain http over
+  Tailscale). CONFIRMED on the real phone + G2: paired, connected.
+- Agreed order next: 2. TradingBuddy live (NinjaTrader add-on writes live state, Ghost PC serves it, 1 s refresh, text
+  only), 3. Files (browse + read in the reader, send between PCs), 4. Claude terminal. Tailscale free Personal plan.
+  The home PC must stay awake with Ghost PC running to be reachable from school.

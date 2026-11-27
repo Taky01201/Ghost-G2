@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.9.0"
+let ghostVersion = "0.10.0"
 
 @main
 struct GhostOSApp: App {
@@ -28,6 +28,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     private(set) lazy var lens = Lens(glasses: self)
     /// Documents and ChatGPT conversations (phone app + lens).
     let library = Library()
+    /// Computers running Ghost PC, over Tailscale.
+    let computers = Computers()
 
     @Published var found: [Device] = []
     @Published var status = "Not connected" {
@@ -65,6 +67,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     override init() {
         super.init()
         sdk.delegate = self
+        computers.onChange = { [weak self] in self?.lens.computersChanged() }
         library.onChange = { [weak self] convoId, fromPhone in
             self?.lens.libraryChanged(convoId: convoId, fromPhone: fromPhone)
         }
