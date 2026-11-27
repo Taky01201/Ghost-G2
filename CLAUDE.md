@@ -421,6 +421,8 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 4. TradingBuddy alerts: phone notification + lens line when LOCKED / daily limit hit.
 5. ChatGPT from the glasses: new question / follow-up with the glasses keyboard, phone typing, voice (Compose).
 6. Text sizes (picture text): slow (~5-8 s/page over this link); measure before deciding.
-7. "Hello Mark" when putting the glasses on: motion thresholds were wrong (table jitter ~0.01 g); retune or drop.
-8. R1 ring when it arrives (Ghost already treats it like the touchpad).
+7. (dropped 2026-11-27, Taki: "delete Hello Mark, it's not gonna work") the put-on greeting.
+8. R1 ring when it arrives. Taki's Nokia RM-1037 = Nokia 130 (Series 30+ feature phone): can't be a controller
+   (no apps, no HID, no Wi-Fi). Alternatives offered: the phone's Remote tab, the ring, a Bluetooth page-turner.
+   R1 ring when it arrives (Ghost already treats it like the touchpad).
 9. SideStore (the free Apple ID install expires every 7 days: rerun `xtool dev`).

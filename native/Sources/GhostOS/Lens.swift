@@ -122,6 +122,7 @@ final class Lens {
         menu = nil
         text = nil
         layout = .home      // a new connection starts with a fresh page in the home layout
+        captureOn = false
         switching = false
         sender.invalidate()
         render()
@@ -793,23 +794,39 @@ final class Lens {
         case let .claude(pc, s): glasses.computers.watchClaude(pc: pc, session: s)
         default: glasses.computers.watchClaude(pc: nil, session: nil)
         }
-        guard need != layout else { render(); return }
+        let wantCapture = needsCapture(need)
+        guard need != layout || wantCapture != captureOn else { render(); return }
         guard !switching else { return }
         switching = true
         layout = need
-        let capture = (need == .full && scrollMode) ? "text" : nil
+        captureOn = wantCapture
+        let capture = wantCapture ? "text" : nil
         glasses.note("lens: layout \(need == .full ? "full" : "home")\(capture != nil ? " (scroll)" : "")")
         Task {
             await glasses.sdk.ghostResetPage(captureElementId: capture)
             sender.invalidate()
             switching = false
             // the screen may have changed while the page was reset
-            if layoutFor(screen) != layout { refresh() } else { render() }
+            if layoutFor(screen) != layout || needsCapture(layout) != captureOn { refresh() } else { render() }
+        }
+    }
+
+    /// Scroll mode hands the touches to the text box (the glasses scroll it themselves), but ONLY while reading:
+    /// lists, the keyboard and menus need every swipe (in 0.17.0 the folder list scrolled as a whole and the ▶
+    /// moved late). Changing this needs a page reset (a short blink).
+    private var captureOn = false
+    private func needsCapture(_ layout: Layout) -> Bool {
+        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil else { return false }
+        switch screen {
+        case .reader, .convo, .claude: return true
+        default: return false
         }
     }
 
     private func render() {
         guard active, !switching else { return }
+        // the keyboard / a menu opened or closed over a reading screen in Scroll mode: switch the touch box first
+        if needsCapture(layout) != captureOn { refresh(); return }
         guard let frame = sender.diff(elements()) else { return }
         let ids = frame.elements.compactMap { $0["id"] as? String }.joined(separator: ",")
         LogFile.append("scene \(screen.key): [\(ids)]" + (frame.removed.isEmpty ? "" : " removed \(frame.removed)") + (frame.replay ? " REPLAY" : ""))
