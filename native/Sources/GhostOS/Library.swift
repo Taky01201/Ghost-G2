@@ -128,6 +128,21 @@ final class Library: ObservableObject {
         return c.id
     }
 
+    /// Save a Ghost (boss AI) exchange as a ChatGPT chat, so it shows in the ChatGPT list and can be continued there.
+    /// Returns the chat id (a new chat "Ghost: <question>" when id is nil).
+    @discardableResult
+    func recordGhost(_ id: String?, question: String, answer: String) -> String {
+        var c: Convo
+        if let id, let existing = convo(id) { c = existing } else {
+            c = Convo(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
+                      title: String(("Ghost: " + question).prefix(80)), turns: [], updated: Date())
+        }
+        c.turns.append(Turn(role: "user", content: question))
+        c.turns.append(Turn(role: "assistant", content: answer))
+        touch(c)
+        return c.id
+    }
+
     /// Ask again after an error (the question is already the last message).
     func retry(_ id: String) {
         guard let c = convo(id), !c.pending, c.turns.last?.role == "user" else { return }

@@ -462,3 +462,19 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   (settings.released, also after restarts; a reconnect while released is dropped) / "Take glasses back" = connect now.
   Whether the Even app connects WITHOUT "forget" in iOS Bluetooth: NOT tested yet.
 - Live conversation assistant: Taki decided against it ("our voice recognition wasn't good enough"); he'll use Even AI.
+
+### Plan.txt round: Ghost OS 0.21.0 – 0.22.0, Ghost PC 0.7.0 (2026-11-27 night)
+- TradingBuddy page 2/2 (swipe on the trading screen): NEWS TODAY (port of TradingBuddy calendarToday: High + Medium
+  of every currency + today's bank holidays, from <data>\news.json; "!!" High, "!" Medium, "· " = already past) and
+  the EVAL panel per account (Ghost PC EvalModule.cs = port of calcFundedStats; journal DB read via Windows'
+  winsqlite3.dll on a temp copy; settings.json tj_funded_configs / tj_payouts / tj_tradovate_accounts): TO PASS $x /
+  PASSED / BLOWN / FUNDED, DD left, daily loss left, best day / consistency limit. Checked against Taki's data
+  (Daily 16 passed $3,023.50 vs $3,000). Page 1 no longer has the NEWS row (Taki).
+- ChatGPT = Ghost: 4 taps opens the GHOST panel (hold = speak, tap = keyboard); every Ghost conversation is saved as a
+  ChatGPT chat "Ghost: <question>" (Library.recordGhost) and gets its earlier turns as context. ChatGPT list has
+  "+ NEW CHAT"; in a chat tap = keyboard (TYPE ON PHONE inside), hold = voice; plain messages (no tools).
+- HOLD never calls the AI any more. Keyboard everywhere = glasses keyboard first, TYPE ON PHONE inside, hold = voice.
+- Plan.txt still to do: auto display off + timer (Settings), font size (picture text, measure first),
+  ChatGPT FILE attachments on the phone (photos exist), later camera control.
+- Plan.txt contains Taki's OpenAI key in plain text: told him to move it to the app, delete it from the file and
+  rotate it. Never copy it anywhere.

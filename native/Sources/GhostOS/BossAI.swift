@@ -50,11 +50,10 @@ enum BossAI {
     """
 
     /// Ask the boss. Returns its answer text and the actions it wants Ghost to carry out.
-    static func ask(_ question: String, context: String, key: String, model: String) async throws -> (String, [BossAction]) {
-        var messages: [[String: Any]] = [
-            ["role": "system", "content": system + "\n\nCONTEXT\n" + context],
-            ["role": "user", "content": question],
-        ]
+    static func ask(_ question: String, history: [Turn] = [], context: String, key: String, model: String) async throws -> (String, [BossAction]) {
+        var messages: [[String: Any]] = [["role": "system", "content": system + "\n\nCONTEXT\n" + context]]
+        for t in history.suffix(12) { messages.append(["role": t.role, "content": t.content]) }
+        messages.append(["role": "user", "content": question])
         var actions: [BossAction] = []
         for _ in 0 ..< 3 {
             let data = try await OpenAI.call(key: key, path: "chat/completions",

@@ -30,6 +30,8 @@ struct TradingSnapshot: Decodable, Equatable {
         var losses: Int
         var unrealized: Double
         var locked: String?
+        /// TradingBuddy's eval panel numbers (Ghost PC EvalModule), when the account has funded settings.
+        var eval: Eval?
     }
     struct OpenTrade: Decodable, Equatable {
         var account: String?
@@ -91,6 +93,33 @@ struct TradingSnapshot: Decodable, Equatable {
     var open: [OpenTrade]
     var conditions: [Condition]
     var card: Card?
+    /// TradingBuddy's news panel for today (High + Medium of every currency, bank holidays).
+    var news: [NewsItem]?
+
+    struct Eval: Decodable, Equatable {
+        var phase: String
+        var type: String
+        var balance: Double
+        var profit: Double
+        var today: Double
+        var target: Double?
+        var toPass: Double?
+        var drawdownLeft: Double?
+        var dailyLeft: Double?
+        var bestDay: Double
+        var consistencyLimit: Double?
+        var consistencyWarning: Bool
+        var passed: Bool
+        var blown: Bool
+    }
+
+    struct NewsItem: Decodable, Equatable {
+        var time: String
+        var impact: String
+        var country: String
+        var title: String
+        var past: Bool
+    }
 }
 
 struct ClaudeSession: Decodable, Equatable {

@@ -206,8 +206,8 @@ final class Lens {
                prev.gesture != gesture || gesture == "double_tap" {
                 lastTap = nil
                 restore(prev.snap)
-                glasses.note("lens: triple tap → boss")
-                openBoss(speak: false)
+                glasses.note("lens: 4 taps → Ghost")
+                openBossPanel()
                 return
             }
             lastTap = (gesture, Date(), snapshot())
@@ -215,14 +215,8 @@ final class Lens {
 
         if glasses.compose != nil { composeAction(action, gesture: gesture); return }
         if bossPanel != nil { bossPanelAction(action); return }
-        // HOLD: in a document = the chapters menu, in a Claude chat = talk to Claude (Taki); anywhere else = the boss
-        // with the mic on (triple tap is the main way to the boss).
-        if action == "hold", menu == nil {
-            switch screen {
-            case .claude, .reader: break
-            default: openBoss(speak: true); return
-            }
-        }
+        // HOLD never calls the AI (only 4 taps do, Taki 2026-11-27): document = chapters, Claude / ChatGPT chat =
+        // voice dictation into it; elsewhere nothing.
 
         if var m = menu {
             switch action {
@@ -240,6 +234,7 @@ final class Lens {
             if action == "down" || action == "select" { push(.apps) }
         case .trading:
             if action == "back" { pop() }
+            if action == "down" || action == "up" { tradingPage = tradingPage == 0 ? 1 : 0; render() }
         case .reader, .convo, .claude:
             textAction(action)
         default:
@@ -284,8 +279,8 @@ final class Lens {
             if library.docs.isEmpty { return [ListItem(label: "(add .pdf .txt .md files in the GhostProject app)") {}] }
             return library.docs.map { d in ListItem(label: d.name) { [unowned self] in push(.reader(d.id)) } }
         case .chats:
-            if library.convos.isEmpty { return [ListItem(label: "(chat with ChatGPT in the GhostProject app)") {}] }
-            return library.convos.map { c in
+            let new = ListItem(label: "+ NEW CHAT") { [unowned self] in startChatCompose(.glasses, chat: nil) }
+            return [new] + library.convos.map { c in
                 ListItem(label: (c.pending ? "… " : "") + c.title) { [unowned self] in push(.convo(c.id)) }
             }
         case .pcs:
@@ -543,6 +538,14 @@ final class Lens {
             if action == "hold" { startCompose(.voice, pc: pc, session: session); return }
             if action == "select" { startCompose(.glasses, pc: pc, session: session); return }
         }
+        if case let .convo(id) = t.screen {
+            if action == "hold" { startChatCompose(.voice, chat: id); return }
+            if action == "select" {
+                if let c = library.convo(id), !c.error.isEmpty, !c.pending { library.retry(id) }   // after an error: try again
+                else { startChatCompose(.glasses, chat: id) }
+                return
+            }
+        }
         if action == "hold" { openReadingMenu(t); return }
         let endAction = { [unowned self] in
             if case let .convo(id) = t.screen, let c = library.convo(id), !c.error.isEmpty { library.retry(id) }
@@ -659,8 +662,16 @@ final class Lens {
     private var bossPanel: BossPanel?
     private var overlayOff = false
 
+    /// The Ghost chat this panel writes to (a ChatGPT chat); a new one each time the panel is opened.
+    private var bossConvo: String?
+
+    private func openBossPanel() {
+        if bossPanel == nil { bossPanel = BossPanel(); bossConvo = nil }
+        render()
+    }
+
     private func openBoss(speak: Bool) {
-        if bossPanel == nil { bossPanel = BossPanel() }
+        if bossPanel == nil { bossPanel = BossPanel(); bossConvo = nil }
         glasses.compose = Compose(title: "GHOST", mode: speak ? .voice : .glasses, pc: "", session: "", boss: true)
         kbGroup = nil
         kbSel = 0
@@ -696,7 +707,7 @@ final class Lens {
         }
         guard var p = bossPanel else { return [] }
         var lines = p.question.isEmpty ? [] : [Glyph.fit("YOU: " + p.question, w)]
-        let answer = p.thinking ? ["Thinking..."] : Glyph.wrap(p.answer.isEmpty ? "Hold to ask Ghost anything." : p.answer, maxW: w)
+        let answer = p.thinking ? ["Thinking..."] : Glyph.wrap(p.answer.isEmpty ? "Ask Ghost anything: hold to speak, tap to type." : p.answer, maxW: w)
         let room = n - lines.count - 1
         p.scroll = min(p.scroll, max(0, answer.count - room))
         bossPanel?.scroll = p.scroll
@@ -713,8 +724,11 @@ final class Lens {
         Task {
             let context = await bossContext(screenText: screenText)
             do {
-                let (answer, actions) = try await BossAI.ask(question, context: context, key: library.apiKey, model: library.model)
+                let history = bossConvo.flatMap { library.convo($0)?.turns } ?? []
+                let (answer, actions) = try await BossAI.ask(question, history: history, context: context,
+                                                            key: library.apiKey, model: library.model)
                 glasses.note("boss: \(actions.count) action(s)")
+                bossConvo = library.recordGhost(bossConvo, question: question, answer: answer)   // also a ChatGPT chat
                 bossPanel?.thinking = false
                 bossPanel?.answer = answer
                 if !actions.isEmpty {
@@ -845,6 +859,16 @@ final class Lens {
         render()
     }
 
+    /// Write a message for a ChatGPT chat (nil = a new chat): glasses keyboard (with TYPE ON PHONE) or voice.
+    private func startChatCompose(_ mode: Compose.Mode, chat: String?) {
+        let title = chat.flatMap { library.convo($0)?.title } ?? "NEW CHAT"
+        glasses.compose = Compose(title: title, mode: mode, pc: "", session: "", chat: chat, newChat: chat == nil)
+        kbGroup = nil
+        kbSel = 0
+        if mode == .voice { glasses.startListening() }
+        render()
+    }
+
     /// The phone keyboard or the speech recognizer changed the text.
     func composeChanged() {
         guard active else { return }
@@ -963,6 +987,10 @@ final class Lens {
         guard !text.isEmpty else { return }
         glasses.cancelCompose()
         if c.boss { askBoss(text); return }
+        if c.chat != nil || c.newChat {   // a plain ChatGPT message (no Ghost tools)
+            library.send(text, photos: [], in: c.chat)
+            return
+        }
         if let path = c.startIn {
             if text.lowercased().hasPrefix("claude") { runClaudeStart(pc: c.pc, path: path) }
             else { startError = "Only \"claude ...\" can be started from here (for now)."; render() }
@@ -1233,6 +1261,9 @@ final class Lens {
         ]
     }
 
+    /// 0 = LIVE (conditions + P&L), 1 = EVAL & NEWS. Swipe switches.
+    private var tradingPage = 0
+
     private func tradingColumns(_ id: String, clock: String) -> (head: String, left: String, right: String) {
         let pcs = glasses.computers
         let name = pcs.computer(id)?.name.uppercased() ?? "PC"
@@ -1243,6 +1274,7 @@ final class Lens {
             let s = String(format: "%.2f", abs(v)).replacingOccurrences(of: ".00", with: "")
             return (v < 0 ? "-$" : v > 0 ? "+$" : "$") + s
         }
+        if tradingPage == 1 { return evalAndNews(snap, name: name, clock: clock, money: money) }
         func price(_ v: Double) -> String { String(format: "%g", v) }
         func up(_ s: String?) -> String { (s ?? "?").uppercased() }
 
@@ -1257,9 +1289,6 @@ final class Lens {
             left.append(row("REGIME", up(c.regime)))
             left.append(row("HTF BIAS", up(c.htf)))
             left.append(row("ATR", up(c.speed) + (c.atr.map { " · " + String(format: "%.1f", $0) } ?? "")))
-            var news = c.news == nil || c.news == "no news nearby" ? "NONE NEAR" : up(c.news)
-            if let e = c.newsEvent, !e.isEmpty { news = e.uppercased() + (c.newsMinutes.map { " \($0)m" } ?? "") }
-            left.append(row("NEWS", news))
             left.append(row("HTF REG", up(c.htfRegime)))
             left.append(row("VOL", up(c.vol) + (c.vix.map { " (VIX " + String(format: "%g", $0) + ")" } ?? "")))
             if let age = c.ageSeconds, age > 180 {
@@ -1313,7 +1342,47 @@ final class Lens {
         if let fit { right.append(fit) }
 
         let status = snap.ninjaTrader == "running" ? "NT LIVE" : "NT OFF"
-        return (Glyph.spread("TRADING · " + name, status + "  " + clock, Self.fullWrapW),
+        return (Glyph.spread("TRADING · " + name + "  1/2", status + "  " + clock, Self.fullWrapW),
+                left.prefix(Self.fullLines).joined(separator: "\n"),
+                right.prefix(Self.fullLines).joined(separator: "\n"))
+    }
+
+    /// Page 2: TradingBuddy's news panel for today (left) and its eval panel per account (right).
+    ///   16:00 !! USD CPI m/m        |  DAILY 16          PASSED
+    ///   ALL DAY  USD Bank Holiday   |    DD $2,924  DAY $1,200
+    private func evalAndNews(_ snap: TradingSnapshot, name: String, clock: String, money: (Double) -> String)
+        -> (head: String, left: String, right: String) {
+        func dollars(_ v: Double) -> String { "$" + String(format: "%.0f", v.rounded()) }
+        var left = ["NEWS TODAY"]
+        let news = snap.news ?? []
+        if news.isEmpty { left.append("No High / Medium news.") }
+        for n in news {
+            let mark = n.impact == "High" ? "!! " : n.impact == "Medium" ? "!  " : ""
+            let when = n.time == "ALL DAY" ? "ALL DAY " : n.time + " "
+            left.append(Glyph.fit((n.past ? "· " : "") + when + mark + n.country + " " + n.title, Self.leftW))
+        }
+        if left.count > Self.fullLines {   // keep the upcoming ones when the day is full
+            let upcoming = news.enumerated().filter { !$0.element.past }.map(\.offset)
+            let skip = max(0, min(upcoming.first ?? 0, left.count - Self.fullLines))
+            left = ["NEWS TODAY"] + Array(left.dropFirst(1 + skip))
+        }
+
+        var right: [String] = []
+        for a in snap.accounts {
+            guard let e = a.eval else { continue }
+            let short = a.name.replacingOccurrences(of: "50k ", with: "").replacingOccurrences(of: "Lucid ", with: "").uppercased()
+            let state = e.blown ? "BLOWN" : e.passed ? "PASSED" : e.phase == "funded" ? "FUNDED"
+                : e.toPass.map { "TO PASS " + dollars($0) } ?? "EVAL"
+            right.append(Glyph.spread(Glyph.fit(short, 130), state, Self.rightW))
+            var line: [String] = []
+            if let dd = e.drawdownLeft { line.append("DD " + dollars(dd)) }
+            if let d = e.dailyLeft { line.append("DAY " + dollars(d)) }
+            if let lim = e.consistencyLimit { line.append("BEST " + dollars(e.bestDay) + "/" + dollars(lim) + (e.consistencyWarning ? "!" : "")) }
+            right.append(Glyph.fit("  " + line.joined(separator: "  "), Self.rightW))
+        }
+        if right.isEmpty { right = ["No eval / funded", "settings in TradingBuddy", "for these accounts."] }
+        let status = snap.ninjaTrader == "running" ? "NT LIVE" : "NT OFF"
+        return (Glyph.spread("TRADING · " + name + "  2/2", status + "  " + clock, Self.fullWrapW),
                 left.prefix(Self.fullLines).joined(separator: "\n"),
                 right.prefix(Self.fullLines).joined(separator: "\n"))
     }

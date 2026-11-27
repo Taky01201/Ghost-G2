@@ -24,6 +24,9 @@ struct Compose: Equatable {
     var startIn: String? = nil
     /// A question for the boss AI (the pop-up), not a Claude prompt.
     var boss = false
+    /// A message for a ChatGPT chat (its id), or a new chat (newChat).
+    var chat: String? = nil
+    var newChat = false
 }
 
 @MainActor

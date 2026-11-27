@@ -84,6 +84,9 @@ public static class TradingModule
         }
 
         var names = AccountNames();
+        // TradingBuddy's eval panel numbers for every account NinjaTrader lists or that traded today
+        var allNt = (state?["accounts"]?.AsArray() ?? new JsonArray()).Select(a => (string?)a?["name"] ?? "").Concat(closed.Keys).Distinct().ToList();
+        var evals = EvalModule.Eval(JournalData(), allNt);
         string Nice(string id) => names.GetValueOrDefault(id, id);
         var accounts = new List<object>();
         var open = new List<object>();
@@ -105,6 +108,7 @@ public static class TradingModule
                 {
                     name = Nice(name), today = Math.Round(c.net, 2), trades = c.n, c.wins, c.losses,
                     unrealized = Math.Round(Num(a?["unrealizedPnL"]), 2), locked = lockReason,
+                    eval = evals.GetValueOrDefault(name),
                 });
                 closed.Remove(name);
             }
@@ -122,13 +126,13 @@ public static class TradingModule
         }
         // Accounts with trades today that the add-on doesn't list right now (NinjaTrader closed, ...).
         foreach (var (name, c) in closed.Where(kv => !IsBacktest(kv.Key)))
-            accounts.Add(new { name = Nice(name), today = Math.Round(c.net, 2), trades = c.n, c.wins, c.losses, unrealized = 0.0, locked = (string?)null });
+            accounts.Add(new { name = Nice(name), today = Math.Round(c.net, 2), trades = c.n, c.wins, c.losses, unrealized = 0.0, locked = (string?)null, eval = evals.GetValueOrDefault(name) });
 
         return new
         {
             ninjaTrader = running ? "running" : "closed",
             updated = updated == DateTime.MinValue ? null : updated.ToLocalTime().ToString("HH:mm:ss"),
-            accounts, open, conditions = Conditions(), card = Card(),
+            accounts, open, conditions = Conditions(), card = Card(), news = EvalModule.NewsToday(JournalData()),
         };
     }
 
