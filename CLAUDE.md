@@ -512,4 +512,6 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
    Options to offer: (a) if he switches to Spotify → full control (play/pause/next, now playing on the lens) via the
    Spotify iOS SDK / Web API; (b) YouTube Music playing on the PC → Ghost PC media keys over Tailscale (only at home
    PC); (c) the AirPods' own controls. Tell him straight before building anything.
+   → 2026-11-28 Taki: stays on YouTube Music. Away from home it cannot be controlled (told him). Only option to
+     build: control YouTube Music playing ON THE PC via Ghost PC (media keys + now playing), if he wants it.
 5. Later: camera control.
