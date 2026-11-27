@@ -53,6 +53,10 @@ struct RemoteTab: View {
                 RemoteButton(title: "OPEN", sub: "tap") { send("single_tap", "OPEN") }
                 RemoteButton(title: "HOLD", sub: "menu") { send("long_press", "HOLD") }
             }
+            Button(glasses.released ? "Take glasses back" : "Release glasses (for the Even app)") {
+                if glasses.released { glasses.takeGlassesBack() } else { glasses.releaseGlasses() }
+            }
+            .font(.footnote)
             Button("Home (Welcome)") {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 glasses.lens.goHome()

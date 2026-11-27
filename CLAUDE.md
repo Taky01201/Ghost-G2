@@ -449,3 +449,16 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   a port rule: "WSL iPhone relay (usbmuxd 27015)", inbound TCP 27015 from 172.16.0.0/12. Check: in WSL
   `bash -c "</dev/tcp/$(ip route list default | awk '{print $3}')/27015"`.
 - Nokia side project parked (C:\Claude\NokiaRE\README.md): firmware read out, boot ROM locked, kamakiri tries pending.
+
+### 0.19.x – 0.20.0 (2026-11-27 night)
+- Triple tap does NOT exist on the G2: three fast taps arrive as ONE double_tap (log). Boss AI = two double taps within
+  1 s (or tap + double tap): the first one's effect is undone (Snapshot/restore in Lens), no delay on normal taps.
+- Hold in a document = CHAPTERS (">>" markers, else headings). In Scroll mode it stays in the touch box (≤8 lines, no
+  page rebuild) → instant (0.19.2). Hold elsewhere = boss with the mic; hold in a Claude chat = talk to Claude.
+- Renamed to GhostProject (phone display name + PC exe GhostProject.exe, Desktop shortcut), skull icon
+  (native/Icon.png 1024 + xtool.yml iconPath + Info.plist CFBundleIcons; pc/GhostPC/GhostProject.ico). Bundle id and
+  %APPDATA%\GhostPC kept (data, pairing).
+- Even app sharing (0.20.0): Glasses / Remote tab "Release glasses (for the Even app)" = disconnect + no reconnecting
+  (settings.released, also after restarts; a reconnect while released is dropped) / "Take glasses back" = connect now.
+  Whether the Even app connects WITHOUT "forget" in iOS Bluetooth: NOT tested yet.
+- Live conversation assistant: Taki decided against it ("our voice recognition wasn't good enough"); he'll use Even AI.

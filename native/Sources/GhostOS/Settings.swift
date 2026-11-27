@@ -13,6 +13,8 @@ struct GhostSettings: Codable {
     var readMode: String?
     /// "normal" = the glasses' own font. (Smaller sizes = pictures: not built yet.)
     var textSize: String?
+    /// The glasses were handed over to the Even app: don't reconnect by yourself until "Take glasses back".
+    var released: Bool?
 }
 
 enum SettingsFile {

@@ -75,6 +75,17 @@ struct GlassesTab: View {
                     }
                     Button("Disconnect", role: .destructive) { glasses.disconnect() }
                 }
+                Section {
+                    if glasses.released {
+                        Button("Take glasses back") { glasses.takeGlassesBack() }
+                    } else {
+                        Button("Release glasses (for the Even app)") { glasses.releaseGlasses() }
+                    }
+                } header: {
+                    Text("Even app")
+                } footer: {
+                    Text("Only one app can hold the glasses. Release them, then open the Even app. To come back: close the Even app (or disconnect there), then Take glasses back.")
+                }
                 Section("Lens") {
                     Button("Show Ghost on glasses") { glasses.lens.goHome() }
                     Toggle("iPhone notifications on the glasses", isOn: $glasses.notificationsOn)

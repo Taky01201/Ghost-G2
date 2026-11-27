@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.19.2"
+let ghostVersion = "0.20.0"
 
 @main
 struct GhostOSApp: App {
@@ -99,7 +99,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     /// On start (after an update or restart) connect to the remembered glasses by themselves.
     /// Bluetooth may still be waking up right after launch, so retry for ~20 s.
     private func autoReconnect() {
-        guard let name = savedGlassesName else { return }
+        guard let name = savedGlassesName, !released else { return }
         Task {
             var lastError = ""
             for attempt in 1...10 {
@@ -163,6 +163,37 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
 
     func disconnect() {
         sdk.disconnect()
+    }
+
+    // MARK: sharing the glasses with the Even app (only one app can hold them at a time)
+
+    /// Handed over to the Even app: GhostProject keeps its hands off (no reconnecting, also after a restart).
+    @Published var released: Bool = SettingsFile.load().released ?? false {
+        didSet { settings.released = released }
+    }
+
+    /// "Release glasses": disconnect and stay away, so the Even app can connect.
+    func releaseGlasses() {
+        released = true
+        connectTimeout?.cancel()
+        connectingTo = nil
+        scanSession?.stop()
+        lens.stop()
+        sdk.disconnect()
+        status = "Released for the Even app. Tap \"Take glasses back\" to return."
+        note("glasses released for the Even app")
+    }
+
+    /// "Take glasses back": reconnect now (close the Even app or disconnect it there first).
+    func takeGlassesBack() {
+        released = false
+        guard let name = savedGlassesName else { scan(); return }
+        do {
+            try startConnect(Device(model: .g2, name: name))
+            note("taking the glasses back: \(name)")
+        } catch {
+            status = "Couldn't connect: \(error). Close the Even app first, then try again."
+        }
     }
 
     /// Puts text on the lens (one full-screen text box drawn by the glasses' own font).
@@ -242,6 +273,11 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     // MARK: delegate
 
     func mentraBluetoothSDK(_ sdk: MentraBluetoothSDK, didUpdateGlasses glasses: GlassesRuntimeState) {
+        if released, case .connected = glasses {   // something reconnected while released: let go again
+            note("connected while released: disconnecting")
+            sdk.disconnect()
+            return
+        }
         if case let .connected(battery, _, device, firmware, _, ready, _, _, _) = glasses {
             let wasReady = info.ready
             if let name = connectingTo ?? device.serialNumber, !name.isEmpty { savedGlassesName = name }
