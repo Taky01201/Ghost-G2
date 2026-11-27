@@ -196,11 +196,29 @@ final class Lens {
         default: return
         }
 
+        // TRIPLE TAP = the boss AI (0.19.0). The glasses report 3 fast taps as tap + double tap (either order). No delay
+        // is added to taps: Ghost remembers the state before each tap and, if the partner tap comes within 0.6 s,
+        // undoes the first one and opens the boss panel.
+        if gesture == "single_tap" || gesture == "double_tap" {
+            if let prev = lastTap, prev.gesture != gesture, Date().timeIntervalSince(prev.at) < 0.6 {
+                lastTap = nil
+                restore(prev.snap)
+                glasses.note("lens: triple tap → boss")
+                openBoss(speak: false)
+                return
+            }
+            lastTap = (gesture, Date(), snapshot())
+        }
+
         if glasses.compose != nil { composeAction(action, gesture: gesture); return }
         if bossPanel != nil { bossPanelAction(action); return }
-        // HOLD anywhere = the boss AI pop-up; inside a Claude conversation hold stays "talk to Claude" (Taki).
+        // HOLD: in a document = the chapters menu, in a Claude chat = talk to Claude (Taki); anywhere else = the boss
+        // with the mic on (triple tap is the main way to the boss).
         if action == "hold", menu == nil {
-            if case .claude = screen {} else { openBoss(speak: true); return }
+            switch screen {
+            case .claude, .reader: break
+            default: openBoss(speak: true); return
+            }
         }
 
         if var m = menu {
@@ -377,6 +395,8 @@ final class Lens {
         var lines: [String] = []
         var pages: [Int] = [0]
         var jumps: [(label: String, line: Int)] = []
+        /// Headings (PDF pages, Markdown headings): the chapters menu uses them when a file has no ">>" markers.
+        var chapters: [(label: String, line: Int)] = []
         var newest = 0
         var top = 0
         var lastPart = Date.distantPast
@@ -400,6 +420,7 @@ final class Lens {
             t.lines = l.lines
             t.pages = Paging.paginate(l.lines, per: Self.fullLines, headings: l.heads.map(\.line))
             t.jumps = l.heads.filter { $0.h == DocParser.markerHeading }.map { ("» " + $0.t, $0.line) }
+            t.chapters = l.heads.filter { $0.h != DocParser.markerHeading }.map { (String(repeating: "  ", count: max(0, $0.h - 1)) + $0.t, $0.line) }
             t.top = Paging.lineAt(l.lines, char: doc.at)
             if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
             text = t
@@ -578,6 +599,46 @@ final class Lens {
         while let top = stack.last, top != .claudes(pc), stack.count > 1 { stack.removeLast() }
         stack.append(.claude(pc, id))
         text = nil
+        refresh()
+    }
+
+    // MARK: undo for the triple tap
+
+    private struct Snapshot {
+        let stack: [Screen]
+        let sel: [String: Int]
+        let listTop: [String: Int]
+        let menu: Menu?
+        let compose: Compose?
+        let bossPanel: BossPanel?
+        let textTop: Int?
+        let kbGroup: String?
+        let kbSel: Int
+        let notificationsOn: Bool
+        let readMode: String
+    }
+    private var lastTap: (gesture: String, at: Date, snap: Snapshot)?
+
+    private func snapshot() -> Snapshot {
+        Snapshot(stack: stack, sel: sel, listTop: listTop, menu: menu, compose: glasses.compose, bossPanel: bossPanel,
+                 textTop: text?.top, kbGroup: kbGroup, kbSel: kbSel, notificationsOn: glasses.notificationsOn, readMode: glasses.readMode)
+    }
+
+    private func restore(_ s: Snapshot) {
+        stack = s.stack
+        sel = s.sel
+        listTop = s.listTop
+        menu = s.menu
+        bossPanel = s.bossPanel
+        kbGroup = s.kbGroup
+        kbSel = s.kbSel
+        if glasses.notificationsOn != s.notificationsOn { glasses.notificationsOn = s.notificationsOn; glasses.applyNotifications() }
+        if glasses.readMode != s.readMode { glasses.readMode = s.readMode; text = nil }
+        if glasses.compose != s.compose {
+            if glasses.compose?.listening == true { glasses.cancelCompose() }
+            glasses.compose = s.compose
+        }
+        if let top = s.textTop, let t = text { t.top = top }
         refresh()
     }
 
@@ -925,14 +986,15 @@ final class Lens {
             })
         }
         var s = 0
-        for j in t.jumps {
+        if case .reader = t.screen { title = "CHAPTERS" }
+        for j in (t.jumps.isEmpty ? t.chapters : t.jumps) {
             items.append(ListItem(label: j.label) { [unowned self] in
                 t.top = scrollMode ? j.line : t.pages[Paging.pageOf(t.pages, line: j.line)]
                 moved(t)
             })
             if j.line <= t.top { s = items.count - 1 }
         }
-        if items.isEmpty { items.append(ListItem(label: "(no \">>\" lines in this file)") {}) }
+        if items.isEmpty { items.append(ListItem(label: "(no chapters or \">>\" lines in this file)") {}) }
         menu = Menu(title: title, items: items, sel: s)
         render()
     }
