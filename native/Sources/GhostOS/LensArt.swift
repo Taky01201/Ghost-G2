@@ -105,6 +105,18 @@ enum LensArt {
         return value
     }
 
+    /// A document page drawn as a picture (text sizes other than Normal): white system font on black.
+    static func textPage(_ lines: [String], px: CGFloat, w: Int, h: Int) -> String {
+        let font = UIFont.systemFont(ofSize: px)
+        let lineH = (px * 1.25).rounded()
+        return render(w: w, h: h) { _ in
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+            for (i, line) in lines.enumerated() {
+                (line as NSString).draw(at: CGPoint(x: 4, y: 4 + CGFloat(i) * lineH), withAttributes: attrs)
+            }
+        }
+    }
+
     private static func render(w: Int, h: Int, draw: (CGContext) -> Void) -> String {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

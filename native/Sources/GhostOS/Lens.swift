@@ -53,11 +53,50 @@ final class Lens {
     }
 
     /// home = status strip + 5-line body; full = head + 8-line text (reading); split = head + two columns (trading).
-    private enum Layout { case home, full, split }
+    /// picture = a document page drawn as a picture (text sizes other than Normal): head line + one 400x200 picture
+    /// (the driver tiles it into 4 x 200x100, the G2's limit).
+    private enum Layout { case home, full, split, picture }
+
+    // Document text sizes (Taki, 2026-11-27: only documents, set in the chapters menu). Normal = the glasses' own font.
+    private static let textSizes: [(id: String, label: String, px: CGFloat)] = [
+        ("normal", "Normal", 0), ("big", "Big", 22), ("medium", "Medium", 19), ("small", "Small", 16),
+        ("tiny", "Tiny", 14), ("micro", "Micro", 12), ("nano", "Nano", 10),
+    ]
+    private static let picX = 88, picY = 44, picW = 400, picH = 200
+    private var picturePx: CGFloat? {
+        let px = Self.textSizes.first { $0.id == glasses.docTextSize }?.px ?? 0
+        return px > 0 ? px : nil
+    }
+
+    /// Greedy word wrap measured with the picture font.
+    private static func pictureWrap(_ text: String, px: CGFloat, maxW: CGFloat) -> [String] {
+        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: px)]
+        func w(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: attrs).width }
+        var out: [String] = []
+        for para in text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n") {
+            if para.trimmingCharacters(in: .whitespaces).isEmpty { out.append(""); continue }
+            var line = ""
+            for raw in para.split(separator: " ") {
+                var word = String(raw)
+                while w(word) > maxW, word.count > 1 {
+                    var cut = word.count - 1
+                    while cut > 1 && w(String(word.prefix(cut))) > maxW { cut -= 1 }
+                    if !line.isEmpty { out.append(line); line = "" }
+                    out.append(String(word.prefix(cut)))
+                    word = String(word.dropFirst(cut))
+                }
+                let next = line.isEmpty ? word : line + " " + word
+                if w(next) <= maxW { line = next } else { out.append(line); line = word }
+            }
+            out.append(line)
+        }
+        return out
+    }
 
     private func layoutFor(_ s: Screen) -> Layout {
         switch s {
         case .trading: .split
+        case .reader where picturePx != nil && menu == nil && glasses.compose == nil && bossPanel == nil: .picture
         case .reader, .convo, .claude, .folders, .claudeStart: .full
         default: .home
         }
@@ -398,6 +437,9 @@ final class Lens {
         var newest = 0
         var top = 0
         var lastPart = Date.distantPast
+        /// Picture text size of this document view (nil = the glasses' own font) and its lines per page.
+        var picturePx: CGFloat?
+        var perPage = 8
         init(screen: Screen) { self.screen = screen }
     }
 
@@ -410,17 +452,23 @@ final class Lens {
         switch s {
         case let .reader(id):
             guard let doc = library.doc(id) else { return nil }
-            let version = "\(mode)|\(doc.blocks.count)"
+            let px = picturePx
+            let version = "\(mode)|\(doc.blocks.count)|\(glasses.docTextSize)"
             if let t = text, t.screen == s, t.version == version { return t }
             let t = TextView(screen: s)
             t.version = version
-            let l = DocParser.layout(doc) { Glyph.wrap($0, maxW: Self.fullWrapW) }
+            t.picturePx = px
+            let l = DocParser.layout(doc) { para in
+                px.map { Self.pictureWrap(para, px: $0, maxW: CGFloat(Self.picW - 12)) } ?? Glyph.wrap(para, maxW: Self.fullWrapW)
+            }
             t.lines = l.lines
-            t.pages = Paging.paginate(l.lines, per: Self.fullLines, headings: l.heads.map(\.line))
+            let perPage = px.map { max(1, Int(CGFloat(Self.picH - 8) / ($0 * 1.25).rounded())) } ?? Self.fullLines
+            t.pages = Paging.paginate(l.lines, per: perPage, headings: l.heads.map(\.line))
+            t.perPage = perPage
             t.jumps = l.heads.filter { $0.h == DocParser.markerHeading }.map { ("» " + $0.t, $0.line) }
             t.chapters = l.heads.filter { $0.h != DocParser.markerHeading }.map { (String(repeating: "  ", count: max(0, $0.h - 1)) + $0.t, $0.line) }
             t.top = Paging.lineAt(l.lines, char: doc.at)
-            if !scrollMode { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
+            if !scrollMode || px != nil { t.top = t.pages[Paging.pageOf(t.pages, line: t.top)] }
             text = t
             return t
         case .claude:
@@ -523,7 +571,7 @@ final class Lens {
     }
 
     private func atEnd(_ t: TextView) -> Bool {
-        scrollMode ? partEnd(t, from: t.top) >= t.lines.count : Paging.pageOf(t.pages, line: t.top) >= t.pages.count - 1
+        scrollMode && t.picturePx == nil ? partEnd(t, from: t.top) >= t.lines.count : Paging.pageOf(t.pages, line: t.top) >= t.pages.count - 1
     }
 
     private func moved(_ t: TextView) {
@@ -550,7 +598,7 @@ final class Lens {
         let endAction = { [unowned self] in
             if case let .convo(id) = t.screen, let c = library.convo(id), !c.error.isEmpty { library.retry(id) }
         }
-        if !scrollMode {
+        if !scrollMode || t.picturePx != nil {
             let p = Paging.pageOf(t.pages, line: t.top)
             switch action {
             case "down": if p < t.pages.count - 1 { t.top = t.pages[p + 1]; moved(t) }
@@ -1017,7 +1065,11 @@ final class Lens {
             })
         }
         var s = 0
-        if case .reader = t.screen { title = "CHAPTERS" }
+        if case .reader = t.screen {
+            title = "CHAPTERS"
+            let current = Self.textSizes.first { $0.id == glasses.docTextSize }?.label ?? "Normal"
+            items.append(ListItem(label: "TEXT SIZE: " + current.uppercased() + "  ▸") { [unowned self] in openTextSizeMenu() })
+        }
         for j in (t.jumps.isEmpty ? t.chapters : t.jumps) {
             items.append(ListItem(label: j.label) { [unowned self] in
                 t.top = scrollMode ? j.line : t.pages[Paging.pageOf(t.pages, line: j.line)]
@@ -1028,6 +1080,23 @@ final class Lens {
         if items.isEmpty { items.append(ListItem(label: "(no chapters or \">>\" lines in this file)") {}) }
         menu = Menu(title: title, items: items, sel: s)
         render()
+    }
+
+    /// The documents' text size (Normal = the glasses' font, instant; the others are pictures, slower page turns).
+    private func openTextSizeMenu() {
+        let items = Self.textSizes.map { size in
+            ListItem(label: (size.id == glasses.docTextSize ? "● " : "○ ") + size.label
+                     + (size.px > 0 ? "  (\(Int(size.px)) px, picture)" : "  (glasses font)")) { [unowned self] in
+                glasses.docTextSize = size.id
+                text = nil
+                glasses.note("documents: text size \(size.id)")
+            }
+        }
+        let s = Self.textSizes.firstIndex { $0.id == glasses.docTextSize } ?? 0
+        DispatchQueue.main.async { [weak self] in   // after the chapters menu has closed
+            self?.menu = Menu(title: "TEXT SIZE", items: items, sel: s)
+            self?.refresh()
+        }
     }
 
     // The G2 firmware sometimes closes our screen by itself (`system_exit`). The SDK only marks the page dead,
@@ -1129,7 +1198,7 @@ final class Lens {
     private func render() {
         guard active, !switching else { return }
         // the keyboard / a menu opened or closed over a reading screen in Scroll mode: switch the touch box first
-        if needsCapture(layout) != captureOn { refresh(); return }
+        if needsCapture(layout) != captureOn || layoutFor(screen) != layout { refresh(); return }
         let els = elements()
         glasses.lensPreview = els            // the phone's live preview
         glasses.computers.sendLens(els)      // and Ghost PC's
@@ -1162,7 +1231,25 @@ final class Lens {
         case .full: return fullElements(clock: clock)
         case .split: return splitElements(clock: clock)
         case .home: return homeElements(clock: clock)
+        case .picture: return pictureElements(clock: clock)
         }
+    }
+
+    /// PICTURE layout: the head line (text) + the page as one 400x200 picture in the middle of the lens.
+    private func pictureElements(clock: String) -> [LensElement] {
+        guard case let .reader(id) = screen, let t = currentText(), let px = t.picturePx else {
+            return [.text("head", 0, 0, 576, 40, " ")]
+        }
+        let p = Paging.pageOf(t.pages, line: t.top)
+        let from = min(t.pages[p], t.lines.count)
+        let to = min(p + 1 < t.pages.count ? t.pages[p + 1] : t.lines.count, from + t.perPage)
+        let lines = Array(t.lines[from ..< max(from, to)])
+        let head = Glyph.spread(library.doc(id)?.name ?? "", "\(p + 1)/\(t.pages.count)  \(clock)", Self.fullWrapW)
+        return [
+            .text("head", 0, 0, 576, 40, head),
+            .image("page", Self.picX, Self.picY, Self.picW, Self.picH, key: "\(id)|\(glasses.docTextSize)|\(p)",
+                   png: LensArt.textPage(lines, px: px, w: Self.picW, h: Self.picH)),
+        ]
     }
 
     /// FULL layout: head line + 8 lines of text (Pages), or a long part the glasses scroll themselves (Scroll).

@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.22.0"
+let ghostVersion = "0.23.0"
 
 @main
 struct GhostOSApp: App {
@@ -56,6 +56,11 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     /// Applied to the glasses on every connect.
     @Published var notificationsOn: Bool = SettingsFile.load().notificationsOn {
         didSet { settings.notificationsOn = notificationsOn }
+    }
+
+    /// Documents only: "normal" (the glasses' font) or a picture size (big ... nano). Saved at once.
+    @Published var docTextSize: String = SettingsFile.load().textSize ?? "normal" {
+        didSet { settings.textSize = docTextSize }
     }
 
     /// Documents and chats: "page" or "scroll" (saved at once).
