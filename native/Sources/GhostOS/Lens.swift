@@ -1087,7 +1087,11 @@ final class Lens {
     /// moved late). Changing this needs a page reset (a short blink).
     private var captureOn = false
     private func needsCapture(_ layout: Layout) -> Bool {
-        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil, bossPanel == nil else { return false }
+        // The chapters menu of a document stays in the scrolling (touch) box: it's never more than fits (8 lines), so
+        // every swipe still comes through, and opening it is a plain text update instead of a page rebuild (Taki: "make
+        // it instant", 0.19.2). Other overlays (keyboard, boss panel) still switch the touch box.
+        let chaptersMenu: Bool = { if case .reader = screen { return menu != nil } else { return false } }()
+        guard layout == .full, scrollMode, glasses.compose == nil, menu == nil || chaptersMenu, bossPanel == nil else { return false }
         switch screen {
         case .reader, .convo, .claude: return true
         default: return false
