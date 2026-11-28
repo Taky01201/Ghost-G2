@@ -543,7 +543,7 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   advancing outdoors, minimap readability on the lens.
 
 ## NEXT (Taki, 2026-11-28 evening, before leaving)
-1. Route + auto display off: Taki said "make auto display off in the route app". UNCLEAR which way: (a) the lens should
+1. DONE 0.26.1: Route screens never go blank (Taki chose A). Was: UNCLEAR which way: (a) the lens should
    NEVER go blank during a route (like documents), or (b) auto display off should work there too (it already does:
    only documents are exempt). ASK him first; my guess is (a) for a running route (nav screen).
 2. Choose the road: CAR / WALK → MKDirections.requestsAlternateRoutes = true → a list before starting, e.g.
@@ -553,3 +553,10 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 4. Waiting on Taki's tests of 0.26.0: BKK trip (real key), GPS steps outside, minimap readability, car route.
 5. Later: Google Routes API as an option (needs his Google Cloud key with billing), TradingBuddy phone app idea,
    camera control. Install expires ~7 days after the last `xtool dev` (SideStore parked).
+
+### 0.26.1: Route stays on; waking from auto display off
+- Route screens (route, results, mode, BKK options, nav) are exempt from auto display off, like documents.
+- Taki: once the lens went blank, only the phone app woke it. Now ANY glasses event (incl. foreground_enter,
+  long_press_release) wakes it, and every event while asleep is logged ("lens: asleep, got X → waking").
+  If it still fails: read the phone log (Settings → Glasses, lens & log). Nothing logged = the glasses send no touch
+  events to a blank page (then: keep one invisible character on the off page, or don't reset the page at all).

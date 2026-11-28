@@ -243,7 +243,12 @@ final class Lens {
 
     func handle(gesture: String) {
         guard active, !switching else { return }
-        if ["swipe_down", "swipe_up", "single_tap", "double_tap", "long_press"].contains(gesture) {
+        // While the lens is off, ANY event from the glasses wakes it (0.26.1: Taki could only wake it from the phone;
+        // the blank page may report the first touch as foreground_enter instead of a tap). Every event is logged.
+        if asleep, gesture != "foreground_exit", gesture != "system_exit" {
+            glasses.note("lens: asleep, got \(gesture) → waking")
+        }
+        if ["swipe_down", "swipe_up", "single_tap", "double_tap", "long_press", "long_press_release", "foreground_enter"].contains(gesture) {
             lastTouch = Date()
             if asleep {   // a touch on a blank lens only wakes it
                 asleep = false
@@ -1409,7 +1414,13 @@ final class Lens {
         guard active else { return }
         refreshWeather()
         let off = glasses.displayOff
-        let reading: Bool = { if case .reader = screen { return true } else { return false } }()   // documents stay on (Taki)
+        // documents and the Route app stay on (Taki: "I wanna keep it on")
+        let reading: Bool = {
+            switch screen {
+            case .reader, .route, .routeResults, .routeMode, .transitOptions, .nav: return true
+            default: return false
+            }
+        }()
         if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
             glasses.note("lens: display off after \(off) s")
