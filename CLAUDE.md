@@ -566,3 +566,6 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 - 0.26.3: after a wake the off-timer counts from ~5 s later (pictures redraw) and the lens stays on >= 15 s.
   OPEN: the home frame border stays visible when off (a restyle rebuild doesn't erase pixels; only a page close does).
   Options asked: (A) drop the frame border on home screens, (B) off = page close + a new page with one tiny dot (risk: system_exit again).
+- 0.26.4: Taki chose B. Sleep mode = page reset into layout .off: ONE small text box top right (488,4,88x40) with the
+  clock, updated once a minute. Any touch wakes (reset back). If the G2 still sends system_exit on that page, the
+  fallback is the 0.26.2 way (same page blanked, frame edge stays). Lens.blanked kept for that.

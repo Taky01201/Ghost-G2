@@ -113,6 +113,7 @@ final class Lens {
     }
 
     private func layoutFor(_ s: Screen) -> Layout {
+        if asleep { return .off }   // sleep mode: its own page (closing the old one erases the frame)
         // writing (keyboard / voice) for anything but the Ghost pop-up uses the full text screen
         if let c = glasses.compose, !c.boss { return .full }
         return switch s {
@@ -1432,11 +1433,14 @@ final class Lens {
         }()
         if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
-            glasses.note("lens: display off after \(off) s")
-            render()
+            glasses.note("lens: sleep mode after \(off) s")
+            refresh()
             return
         }
-        if asleep { return }
+        if asleep {   // sleep mode: only the clock changes, once a minute
+            if Self.clock() != shownMinute { render() }
+            return
+        }
         if Self.clock() != shownMinute {   // once a minute (each clock picture takes ~1-3 s)
             glasses.calendar.reload()
             render()
@@ -1505,7 +1509,6 @@ final class Lens {
     private func elements() -> [LensElement] {
         // Display off (0.26.2): the SAME page with empty boxes and black pictures. A separate empty page made the G2
         // close Ghost's page (system_exit), and then touches went to the glasses' system: only the phone could wake it.
-        if asleep { return baseElements().map(Self.blanked) }
         let base = baseElements()
         guard !overlayOff, bossPanel != nil || glasses.compose?.boss == true else { return base }
         let clock = Self.clock()
@@ -1531,7 +1534,9 @@ final class Lens {
         case .home: return homeElements(clock: clock)
         case .picture: return pictureElements(clock: clock)
         case .reading: return readingElements(clock: clock)
-        case .off: return [.text("text", 0, 0, 576, 288, " ")]
+        // SLEEP MODE (0.26.4, Taki chose it): only a small clock in the top right corner. The visible clock keeps the
+        // page "not empty" (a fully empty page made the G2 close Ghost: system_exit). Updated once a minute (text only).
+        case .off: return [.text("sleep", 488, 4, 88, 40, clock)]
         case .nav: return navElements(clock: clock)
         }
     }
