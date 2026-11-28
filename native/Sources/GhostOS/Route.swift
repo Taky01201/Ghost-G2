@@ -224,7 +224,9 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
     // MARK: WALK / CAR (Apple Maps): alternatives, or one route through the via pins
 
     /// Ways to `p` (walk / car). No via pins: up to 3 alternatives. Via pins: one route through them (part by part).
-    func appleCandidates(to p: RoutePlace, via: [CLLocationCoordinate2D] = [], drive: Bool) async -> [RouteCandidate] {
+    /// `origin` nil = from where you are now (the phone's location).
+    func appleCandidates(to p: RoutePlace, via: [CLLocationCoordinate2D] = [], drive: Bool, origin: RoutePlace? = nil) async -> [RouteCandidate] {
+        let src: MKMapItem = origin.map { MKMapItem(placemark: MKPlacemark(coordinate: $0.coordinate)) } ?? .forCurrentLocation()
         error = nil
         busy = true
         startLocation()
@@ -241,7 +243,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         let mode: Mode = drive ? .drive : .walk
         do {
             if via.isEmpty {
-                let routes = try await request(.forCurrentLocation(), p.coordinate, alternates: true)
+                let routes = try await request(src, p.coordinate, alternates: true)
                 guard let best = routes.first else { throw GhostError("No route found.") }
                 var list = routes.prefix(3).map { candidate([$0], mode: mode, to: p, title: $0.name.isEmpty ? "" : "via " + $0.name) }
                 // Apple often gives only one (walking especially): make alternatives through a point left / right of
@@ -254,7 +256,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                     let dir = Self.bearing(a, p.coordinate)
                     for side in [-90.0, 90.0] where list.count < 3 {
                         let v = Self.offset(mid, bearing: dir + side, metres: off)
-                        guard let r1 = try? await request(.forCurrentLocation(), v, alternates: false).first,
+                        guard let r1 = try? await request(src, v, alternates: false).first,
                               let r2 = try? await request(MKMapItem(placemark: MKPlacemark(coordinate: v)), p.coordinate, alternates: false).first
                         else { continue }
                         let name = !r1.name.isEmpty ? r1.name : r2.name
@@ -266,7 +268,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                 return list
             }
             var parts: [MKRoute] = []
-            var from = MKMapItem.forCurrentLocation()
+            var from = src
             for c in via + [p.coordinate] {
                 guard let r = try await request(from, c, alternates: false).first else { throw GhostError("No route through that pin.") }
                 parts.append(r)
@@ -370,7 +372,8 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: BKK (FUTÁR trip planner): public transport, or bike
 
-    func planTransit(to p: RoutePlace, bike: Bool = false) async {
+    /// `origin` nil = from where you are now.
+    func planTransit(to p: RoutePlace, bike: Bool = false, origin: RoutePlace? = nil) async {
         error = nil
         options = []
         busy = true
@@ -379,7 +382,15 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         defer { busy = false; onChange() }
         let key = Self.bkkKey
         guard !key.isEmpty else { error = "Add your BKK API key: phone → Settings → BKK."; return }
-        guard let here = await currentLocation() else { error = "No location yet (allow Location for GhostProject)."; return }
+        let start: CLLocationCoordinate2D, startName: String
+        if let o = origin {
+            start = o.coordinate
+            startName = o.name
+        } else {
+            guard let here = await currentLocation() else { error = "No location yet (allow Location for GhostProject)."; return }
+            start = here.coordinate
+            startName = "Here"
+        }
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let tf = DateFormatter()
@@ -387,7 +398,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         let now = Date()
         var c = URLComponents(string: "https://futar.bkk.hu/api/query/v1/ws/otp/api/where/plan-trip.json")!
         c.queryItems = [
-            .init(name: "fromPlace", value: "Here::\(here.coordinate.latitude),\(here.coordinate.longitude)"),
+            .init(name: "fromPlace", value: "\(startName)::\(start.latitude),\(start.longitude)"),
             .init(name: "toPlace", value: "\(p.name)::\(p.lat),\(p.lon)"),
             .init(name: "mode", value: bike ? "BICYCLE" : "TRANSIT,WALK"),
             .init(name: "numItineraries", value: "4"),

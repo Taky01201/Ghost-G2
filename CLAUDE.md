@@ -612,3 +612,11 @@ the causes were ours: (1) the 0.27.1 "(extra)" detours forced the car through a 
 - Extra detour alternatives now WALK only; car shows only Apple's own alternatives.
 - The planner remembers the last mode (UserDefaults "routeMode") and shows a WALKING / CAR / BIKE / BKK badge.
 - Via pins still force the route through the pin (a car may turn back there).
+
+### 0.28.0 (2026-11-29)
+Taki: "set from where to where; from = my current location automatically, but I can change it".
+- Phone Route tab: two boxes, "From: My location" (empty = GPS) and "Where to?". Typing in From searches; the result
+  list starts with "My location"; ✕ in From goes back to my location. Green marker for a chosen start.
+- `Navigator.appleCandidates(..., origin:)` and `planTransit(..., origin:)` (nil = current location; BKK fromPlace
+  uses the place name + coordinate). Glasses-side planning still always starts from the current location.
+- Starting a route from another place: the lens still guides from the real GPS position (card says so).

@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.27.4"
+let ghostVersion = "0.28.0"
 
 @main
 struct GhostOSApp: App {

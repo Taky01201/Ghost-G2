@@ -9,6 +9,9 @@ struct RouteTab: View {
     @ObservedObject var nav: Navigator
     @State private var text = ""
     @State private var place: RoutePlace?
+    @State private var fromText = ""
+    @State private var origin: RoutePlace?     // nil = my location (default)
+    @State private var field: Field = .to      // which box the search results are for
     @State private var mode: Navigator.Mode = .walk
     @State private var vias: [CLLocationCoordinate2D] = []
     @State private var candidates: [RouteCandidate] = []
@@ -18,7 +21,8 @@ struct RouteTab: View {
     @State private var message = ""
     @State private var camera: MapCameraPosition = .userLocation(fallback: .region(MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402), latitudinalMeters: 8000, longitudinalMeters: 8000)))
-    @FocusState private var typing: Bool
+    @FocusState private var focus: Field?
+    private enum Field { case from, to }
 
     private var pinsAllowed: Bool { mode == .walk || mode == .drive }
     private var modeName: String {
@@ -41,6 +45,7 @@ struct RouteTab: View {
                             }
                         }
                     }
+                    if let o = origin { Marker("From: " + o.name, systemImage: "figure.stand", coordinate: o.coordinate).tint(.green) }
                     if let p = place { Marker(p.name, coordinate: p.coordinate) }
                 }
                 .mapControls { MapUserLocationButton(); MapCompass() }
@@ -66,19 +71,37 @@ struct RouteTab: View {
                     .padding(10)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Where to?", text: $text)
-                        .focused($typing)
-                        .submitLabel(.search)
-                        .onSubmit { Task { await nav.search(text) } }
-                    if !text.isEmpty || place != nil {
-                        Button { clear() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                VStack(spacing: 0) {
+                    HStack {   // FROM: empty = my location; type to pick another start
+                        Image(systemName: origin == nil ? "location.fill" : "circle.fill")
+                            .foregroundStyle(origin == nil ? Color.blue : Color.green).frame(width: 20)
+                        TextField("From: My location", text: $fromText)
+                            .focused($focus, equals: .from)
+                            .submitLabel(.search)
+                            .onSubmit { Task { await nav.search(fromText) } }
+                        if origin != nil || !fromText.isEmpty {
+                            Button { useMyLocation() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
                     }
+                    .padding(10)
+                    Divider().padding(.leading, 40)
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 20)
+                        TextField("Where to?", text: $text)
+                            .focused($focus, equals: .to)
+                            .submitLabel(.search)
+                            .onSubmit { Task { await nav.search(text) } }
+                        if !text.isEmpty || place != nil {
+                            Button { clear() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                    }
+                    .padding(10)
                 }
-                .padding(10)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                if place == nil {
+                .onChange(of: focus) {
+                    if let f = focus, f != field { field = f; nav.results = [] }
+                }
+                if place == nil || (field == .from && (focus == .from || !nav.results.isEmpty)) {
                     results
                 } else {
                     Picker("How", selection: $mode) {
@@ -108,13 +131,21 @@ struct RouteTab: View {
     }
 
     @ViewBuilder private var results: some View {
-        if nav.busy && nav.query == text && !text.isEmpty {
+        let q = field == .from ? fromText : text
+        if nav.busy && nav.query == q && !q.isEmpty {
             ProgressView().padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        } else if !nav.results.isEmpty || !nav.recent.isEmpty, typing || !nav.results.isEmpty {
+        } else if !nav.results.isEmpty || !nav.recent.isEmpty || field == .from, focus != nil || !nav.results.isEmpty {
             let list = nav.results.isEmpty ? nav.recent : nav.results
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if nav.results.isEmpty { Text("RECENT").font(.caption.bold()).foregroundStyle(.secondary).padding([.horizontal, .top], 10) }
+                    if field == .from {
+                        Button { useMyLocation() } label: {
+                            Label("My location", systemImage: "location.fill")
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        }
+                        Divider()
+                    }
+                    if nav.results.isEmpty, !nav.recent.isEmpty { Text("RECENT").font(.caption.bold()).foregroundStyle(.secondary).padding([.horizontal, .top], 10) }
                     ForEach(Array(list.enumerated()), id: \.offset) { _, p in
                         Button { choose(p) } label: {
                             VStack(alignment: .leading) {
@@ -155,6 +186,10 @@ struct RouteTab: View {
                 }
                 .foregroundStyle(i == selected ? Color.accentColor : .primary)
             }
+            if let o = origin {
+                Text("Starts at \(o.name). The glasses guide you from wherever you really are.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if pinsAllowed && !candidates.isEmpty {
                 HStack {
                     Button(addingVia ? "Cancel" : "+ Via") { addingVia.toggle() }
@@ -181,8 +216,25 @@ struct RouteTab: View {
         .padding(.bottom, 6)
     }
 
+    private func useMyLocation() {
+        origin = nil
+        fromText = ""
+        nav.results = []
+        focus = nil
+        field = .to
+        replan()
+    }
+
     private func choose(_ p: RoutePlace) {
-        typing = false
+        focus = nil
+        if field == .from {
+            origin = p
+            fromText = p.name
+            nav.results = []
+            field = .to
+            replan()
+            return
+        }
         place = p
         text = p.name
         nav.destination = p
@@ -203,15 +255,15 @@ struct RouteTab: View {
 
     private func replan() {
         guard let p = place else { return }
-        let m = mode, pins = vias
+        let m = mode, pins = vias, o = origin
         planning = true
         message = ""
         Task {
             switch m {
             case .walk, .drive:
-                candidates = await nav.appleCandidates(to: p, via: pins, drive: m == .drive)
+                candidates = await nav.appleCandidates(to: p, via: pins, drive: m == .drive, origin: o)
             case .transit, .bike:
-                await nav.planTransit(to: p, bike: m == .bike)
+                await nav.planTransit(to: p, bike: m == .bike, origin: o)
                 candidates = nav.options
             }
             selected = 0
