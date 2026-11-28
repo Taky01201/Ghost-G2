@@ -256,7 +256,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                               let r2 = try? await request(MKMapItem(placemark: MKPlacemark(coordinate: v)), p.coordinate, alternates: false).first
                         else { continue }
                         let name = !r1.name.isEmpty ? r1.name : r2.name
-                        let c = candidate([r1, r2], mode: mode, to: p, title: name.isEmpty ? "other way" : "via " + name)
+                        let c = candidate([r1, r2], mode: mode, to: p, title: (name.isEmpty ? "other way" : "via " + name) + " (extra)")
                         let similar = list.contains { abs($0.meters - c.meters) < $0.meters * 0.04 && abs($0.seconds - c.seconds) < $0.seconds * 0.04 }
                         if !similar, c.seconds < best.expectedTravelTime * 1.4 { list.append(c) }
                     }

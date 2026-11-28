@@ -590,3 +590,9 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 - 0.27.1: Start on glasses wakes the lens (it was asleep on Welcome). Auto display off ONLY on Welcome (Taki: in any
   app it stays on). Walk/car: if Apple gives < 3 routes, Ghost adds alternatives via a point left/right of the
   middle (18% of the distance, 250 m - 3 km), dropped if within 4% of another or > 1.4x the best time.
+
+### 0.27.2 (2026-11-28)
+Taki: "is this displaying the actual roads apple maps would display? I can't zoom… it doesn't recognise the zoom".
+- Phone Route map: the LongPress+Drag(minDistance 0) simultaneousGesture blocked pinch zoom → removed. Via pins now:
+  "+ Via" button in the card, then ONE tap on the map (onTapGesture + MapReader). Pins still removed by tapping them.
+- Ghost-made alternatives (offset-point detours, 0.27.1) are labelled "(extra)" so Taki can tell them from Apple's own.

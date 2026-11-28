@@ -14,6 +14,7 @@ struct RouteTab: View {
     @State private var candidates: [RouteCandidate] = []
     @State private var selected = 0
     @State private var planning = false
+    @State private var addingVia = false
     @State private var message = ""
     @State private var camera: MapCameraPosition = .userLocation(fallback: .region(MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402), latitudinalMeters: 8000, longitudinalMeters: 8000)))
@@ -40,15 +41,14 @@ struct RouteTab: View {
                     if let p = place { Marker(p.name, coordinate: p.coordinate) }
                 }
                 .mapControls { MapUserLocationButton(); MapCompass() }
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.5).sequenced(before: DragGesture(minimumDistance: 0)).onEnded { v in
-                        guard place != nil, pinsAllowed, case .second(true, let drag?) = v,
-                              let c = proxy.convert(drag.location, from: .local) else { return }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        vias.append(c)
-                        replan()
-                    }
-                )
+                // A plain tap (only after "+ Via") — the old long-press/drag gesture blocked pinch zoom.
+                .onTapGesture { pt in
+                    guard addingVia, place != nil, pinsAllowed, let c = proxy.convert(pt, from: .local) else { return }
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    addingVia = false
+                    vias.append(c)
+                    replan()
+                }
             }
             .ignoresSafeArea(edges: .top)
 
@@ -142,8 +142,13 @@ struct RouteTab: View {
                 .foregroundStyle(i == selected ? Color.accentColor : .primary)
             }
             if pinsAllowed && !candidates.isEmpty {
-                Text(vias.isEmpty ? "Want another road? Long-press the map to add a via pin." : "Tap a pin to remove it.")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button(addingVia ? "Cancel" : "+ Via") { addingVia.toggle() }
+                        .buttonStyle(.bordered)
+                    Text(addingVia ? "Tap the road on the map you want to go through."
+                         : vias.isEmpty ? "Want another road? Tap + Via." : "Tap a pin to remove it.")
+                        .font(.caption).foregroundStyle(addingVia ? Color.orange : .secondary)
+                }
             }
             Button {
                 guard let p = place, let c = candidates[safe: selected] else { return }
@@ -176,6 +181,7 @@ struct RouteTab: View {
         place = nil
         text = ""
         vias = []
+        addingVia = false
         candidates = []
         message = ""
         nav.results = []
