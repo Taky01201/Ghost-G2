@@ -395,48 +395,41 @@ final class Lens {
     }
 
     private var mapCache: (key: String, png: String)?
+    private var turnCache: (key: String, png: String)?
 
-    /// NAV layout:  head "→ DESTINATION   clock" · left: the step, how far, then · right: minimap + totals.
-    /// An element as it looks with the display off: no text, no border, a black picture (same box, same id).
-    private static func blanked(_ e: LensElement) -> LensElement {
-        switch e.kind {
-        case .image: return .image(e.id, e.x, e.y, e.w, e.h, key: "off\(e.w)x\(e.h)", png: LensArt.blank(w: e.w, h: e.h))
-        default: return e.withText(" ").withBorder(0, radius: 0)
-        }
-    }
+    /// The phone's Route tab started a route: show it.
+    func openNav() { showNav() }
 
+    /// NAV layout (Taki, 2026-11-28): top left EMPTY (to see the road) · top right the rotating street map (200x160)
+    /// with km left / arrival / clock under it · bottom left the turn arrow (96x96) + the distance and street next to it.
     private func navElements(clock: String) -> [LensElement] {
         let nav = glasses.nav
-        let w = 344
-        let head = Glyph.spread("→ " + Glyph.fit((nav.destination?.name ?? "ROUTE").uppercased(), 400), clock, Self.fullWrapW)
-        var lines: [String] = []
-        if nav.arrived {
-            lines = ["YOU HAVE ARRIVED", "", Glyph.fit(nav.destination?.name ?? "", w), "", "HOLD: END ROUTE"]
-        } else if nav.stepIndex < nav.steps.count {
-            lines += Glyph.wrap(nav.steps[nav.stepIndex].text, maxW: w).prefix(4)
-            if let d = nav.distanceToStep { lines.append("IN " + Self.meters(d)) }
-            if nav.stepIndex + 1 < nav.steps.count {
-                lines.append("")
-                lines += Glyph.wrap("THEN: " + nav.steps[nav.stepIndex + 1].text, maxW: w).prefix(2)
-            }
-        } else {
-            lines = [nav.error ?? "No route."]
-        }
         let tf = DateFormatter()
         tf.dateFormat = "HH:mm"
+        let step = nav.steps[safe: nav.stepIndex]
+        let turn: NavTurn = nav.arrived ? .arrive : step?.turn ?? .straight
+        var near: String
+        if nav.arrived {
+            near = "ARRIVED\n" + Glyph.fit(nav.destination?.name ?? "", 260)
+        } else if let s = step {
+            near = Glyph.fit(s.big ?? nav.distanceToStep.map(Self.meters) ?? "", 260) + "\n" + Glyph.fit(s.street, 260)
+        } else {
+            near = nav.error ?? "No route."
+        }
         let info = [
-            "STEP \(min(nav.stepIndex + 1, nav.steps.count))/\(nav.steps.count)",
             nav.distanceLeft.map { Self.meters($0) + " LEFT" } ?? "",
             nav.arrival.map { "ARRIVE " + tf.string(from: $0) } ?? "",
-            "HOLD: END",
+            clock,
         ].filter { !$0.isEmpty }
-        let key = nav.minimapKey()
-        if mapCache?.key != key { mapCache = (key, nav.minimap(w: 200, h: 100)) }
+        let mapKey = nav.minimapKey()
+        if mapCache?.key != mapKey { mapCache = (mapKey, nav.minimap(w: 200, h: 160)) }
+        let turnKey = "turn:\(turn)"
+        if turnCache?.key != turnKey { turnCache = (turnKey, Navigator.turnIcon(turn, w: 96, h: 96)) }
         return [
-            .text("head", 0, 0, 576, 40, head),
-            .text("text", 0, 44, 360, 244, lines.isEmpty ? " " : lines.joined(separator: "\n")),
-            .image("map", 368, 48, 200, 100, key: key, png: mapCache?.png ?? ""),
-            .text("info", 364, 156, 212, 132, info.joined(separator: "\n")),
+            .image("map", 376, 0, 200, 160, key: mapKey, png: mapCache?.png ?? ""),
+            .text("info", 376, 164, 200, 124, info.joined(separator: "\n")),
+            .image("turn", 0, 192, 96, 96, key: turnKey, png: turnCache?.png ?? ""),
+            .text("near", 104, 204, 268, 84, near.isEmpty ? " " : near),
         ]
     }
 

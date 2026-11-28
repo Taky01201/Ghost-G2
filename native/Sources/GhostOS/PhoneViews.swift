@@ -9,7 +9,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
-            RemoteTab().tabItem { Label("Remote", systemImage: "hand.tap") }
+            RouteTab(nav: glasses.nav).tabItem { Label("Route", systemImage: "map") }   // Remote is in Settings now
             DocumentsTab().tabItem { Label("Documents", systemImage: "doc.text") }
             ChatsTab().tabItem { Label("ChatGPT", systemImage: "bubble.left.and.bubble.right") }
             TodoTab().tabItem { Label("To-do", systemImage: "checklist") }
@@ -450,6 +450,7 @@ struct SettingsTab: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink("Remote & lens preview") { RemoteTab().navigationTitle("Remote") }
                     NavigationLink("Glasses, lens & log") { GlassesTab(embedded: true) }
                 }
                 Section {

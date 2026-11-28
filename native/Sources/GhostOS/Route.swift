@@ -1,12 +1,13 @@
-// Navigation on the lens (0.26.0): Apps → Route.
-//   Destination: typed on the glasses keyboard / the phone, or spoken (or Ghost: "take me to Deák tér by metro").
-//   Search: Apple Maps (MKLocalSearch), near you. Google Maps can't be used: it gives other apps no route.
-//   WALK / DRIVE: Apple Maps directions (MKDirections), turn by turn.
-//   BKK: the official BKK FUTÁR trip planner (opendata.bkk.hu, Taki's own key in the Keychain): walk → board → ride
-//        → get off, with live departure times and delays.
-//   On the lens: the current step + distance (text, instant) and a small minimap picture (only the route and you,
-//   north up; refreshed at most every ~10 s because pictures are slow over Bluetooth).
-//   GPS: the phone's location while a route is running (also with the phone locked: background location).
+// Navigation (0.26.0, redone 0.27.0).
+//   Plan on the PHONE (Route tab: the whole route on a map, alternatives, long-press = "via" pin, Walk / Car / Bike /
+//   BKK, Start on glasses) or quickly on the GLASSES (Apps → Route, or Ghost: "take me to Deák tér by metro").
+//   WALK / CAR: Apple Maps (MKDirections; alternatives; via pins = one route per part, joined).
+//   BKK / BIKE: the official BKK FUTÁR trip planner (Taki's key in the Keychain; mode TRANSIT,WALK or BICYCLE).
+//   Google / the Apple Maps app can't be used: neither gives another app the route.
+//   Lens (Taki's layout): top left empty (see the road) · top right: rotating street minimap (OpenStreetMap streets,
+//   heading-up, GTA-radar style) with km left / arrival / clock under it · bottom left: the turn ARROW + distance.
+//   Apple gives no turn type, only a sentence: the arrow comes from the road's angle at the turn (+ words like
+//   "roundabout" / "exit"). BKK gives the exact turn type.
 import CoreLocation
 import MapKit
 import UIKit
@@ -19,56 +20,74 @@ struct RoutePlace: Codable, Equatable {
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
 }
 
-/// One instruction: what to do, and the point where it is done (reaching it moves to the next step).
+/// What the arrow shows.
+enum NavTurn: Equatable {
+    case straight, slightLeft, left, sharpLeft, slightRight, right, sharpRight, uturn, keepLeft, keepRight
+    case roundabout(Int?)
+    case arrive
+    case board(String)
+    case alight
+}
+
+/// One instruction at a point: the arrow, the street, and the place where it happens (reaching it = the next step).
 struct NavStep: Equatable {
     var text: String
+    var street: String
     var lat: Double
     var lon: Double
-    /// Reached when closer than this (metres). Larger for stops (GPS is poor underground).
     var radius: Double = 25
+    var turn: NavTurn = .straight
+    /// Shown instead of the distance (e.g. "M2  14:08").
+    var big: String? = nil
     var location: CLLocation { CLLocation(latitude: lat, longitude: lon) }
 }
 
-/// A BKK trip option.
-struct TransitOption {
-    var summary: String
-    var start: Date
-    var end: Date
+/// One way to get there (an Apple route, or a BKK trip).
+struct RouteCandidate: Identifiable {
+    let id = UUID()
+    var mode: Navigator.Mode
+    var title: String
+    var seconds: Double
+    var meters: Double
     var steps: [NavStep]
     var path: [CLLocationCoordinate2D]
+    var end: Date?
+    /// One line for lists: "18 MIN · 7.2 KM · via Andrássy út" / "14:03–14:31  28 MIN  M2 › TRAM 4".
+    var summary: String
 }
 
 @MainActor
 final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
-    enum Mode: String { case walk, transit, drive }
+    enum Mode: String { case walk, transit, bike, drive }
 
     var onChange: () -> Void = {}
     private let manager = CLLocationManager()
-    private(set) var location: CLLocation?
+    @Published private(set) var location: CLLocation?
 
-    // the screens' state
-    var query = ""
-    var results: [RoutePlace] = []
-    var options: [TransitOption] = []
-    var busy = false
-    var error: String?
-    var destination: RoutePlace?
+    // planning state (glasses screens + phone planner)
+    @Published var query = ""
+    @Published var results: [RoutePlace] = []
+    @Published var options: [RouteCandidate] = []
+    @Published var busy = false
+    @Published var error: String?
+    @Published var destination: RoutePlace?
 
     // the running route
-    private(set) var mode: Mode = .walk
-    private(set) var steps: [NavStep] = []
-    var stepIndex = 0
+    @Published private(set) var mode: Mode = .walk
+    @Published private(set) var steps: [NavStep] = []
+    @Published var stepIndex = 0
     private(set) var path: [CLLocationCoordinate2D] = []
     private(set) var arrival: Date?
     private(set) var arrived = false
     var running: Bool { !steps.isEmpty }
+    /// Direction of travel (degrees from north), from GPS course while moving.
+    private(set) var heading: Double = 0
 
     static var bkkKey: String {
         get { Keychain.get("bkk") ?? "" }
         set { Keychain.set("bkk", newValue) }
     }
 
-    /// Destinations used before (newest first, max 8).
     private(set) var recent: [RoutePlace] = {
         guard let d = UserDefaults.standard.data(forKey: "routeRecent") else { return [] }
         return (try? JSONDecoder().decode([RoutePlace].self, from: d)) ?? []
@@ -78,18 +97,19 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5
+        manager.distanceFilter = 3
         manager.activityType = .otherNavigation
         manager.pausesLocationUpdatesAutomatically = false
     }
 
     // MARK: location
 
-    /// Ask for the location (once) and start following it.
     func startLocation() {
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
-        manager.allowsBackgroundLocationUpdates = true   // UIBackgroundModes: location (Info.plist)
-        manager.showsBackgroundLocationIndicator = true
+        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
+            manager.allowsBackgroundLocationUpdates = true   // UIBackgroundModes: location
+            manager.showsBackgroundLocationIndicator = true
+        }
         manager.startUpdatingLocation()
     }
 
@@ -111,36 +131,49 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             if status == .denied || status == .restricted {
                 self.error = "Location is off for GhostProject (iPhone Settings → GhostProject → Location)."
                 self.onChange()
+            } else if status == .authorizedWhenInUse || status == .authorizedAlways {
+                self.startLocation()
             }
         }
     }
 
     private var lastDraw = Date.distantPast
+    private var nearBoard = false
 
     private func moved(to l: CLLocation) {
         location = l
+        if l.course >= 0, l.speed > 0.7 { heading = l.course }   // standing still: keep the last direction
+        if running { ensureStreets() }
         guard running, !arrived else { return }
-        // reached the current step's point (or several at once) → the next step
         var advanced = false
-        while stepIndex < steps.count, l.distance(from: steps[stepIndex].location) < max(steps[stepIndex].radius, l.horizontalAccuracy) {
+        while stepIndex < steps.count {
+            let s = steps[stepIndex]
+            let d = l.distance(from: s.location)
+            let reached: Bool
+            if case .board = s.turn {
+                // waiting at the stop shows "take M2"; it moves on once you've left the stop (you're on board)
+                if d < 80 { nearBoard = true }
+                reached = nearBoard && d > 200
+            } else {
+                reached = d < max(s.radius, min(l.horizontalAccuracy, 50))
+            }
+            guard reached else { break }
             if stepIndex == steps.count - 1 { arrived = true; break }
             stepIndex += 1
+            nearBoard = false
             advanced = true
         }
-        // text is fast: redraw on a step change, otherwise at most every 2 s
         if advanced || arrived || Date().timeIntervalSince(lastDraw) > 2 {
             lastDraw = Date()
             onChange()
         }
     }
 
-    /// Metres to the current step's point.
     var distanceToStep: Double? {
         guard let l = location, running, stepIndex < steps.count else { return nil }
         return l.distance(from: steps[stepIndex].location)
     }
 
-    /// Metres left on the route (current step's point + the rest of the steps).
     var distanceLeft: Double? {
         guard let first = distanceToStep else { return nil }
         var total = first
@@ -187,41 +220,128 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         if let d = try? JSONEncoder().encode(recent) { UserDefaults.standard.set(d, forKey: "routeRecent") }
     }
 
-    // MARK: WALK / DRIVE (Apple Maps)
+    // MARK: WALK / CAR (Apple Maps): alternatives, or one route through the via pins
 
-    func startApple(to p: RoutePlace, drive: Bool) async {
+    /// Ways to `p` (walk / car). No via pins: up to 3 alternatives. Via pins: one route through them (part by part).
+    func appleCandidates(to p: RoutePlace, via: [CLLocationCoordinate2D] = [], drive: Bool) async -> [RouteCandidate] {
         error = nil
         busy = true
         startLocation()
         onChange()
-        let req = MKDirections.Request()
-        req.source = MKMapItem.forCurrentLocation()
-        req.destination = MKMapItem(placemark: MKPlacemark(coordinate: p.coordinate))
-        req.transportType = drive ? .automobile : .walking
+        defer { busy = false; onChange() }
+        func request(_ from: MKMapItem, _ to: CLLocationCoordinate2D, alternates: Bool) async throws -> [MKRoute] {
+            let req = MKDirections.Request()
+            req.source = from
+            req.destination = MKMapItem(placemark: MKPlacemark(coordinate: to))
+            req.transportType = drive ? .automobile : .walking
+            req.requestsAlternateRoutes = alternates
+            return try await MKDirections(request: req).calculate().routes
+        }
+        let mode: Mode = drive ? .drive : .walk
         do {
-            let r = try await MKDirections(request: req).calculate()
-            guard let route = r.routes.first else { throw GhostError("No route found.") }
-            var list: [NavStep] = []
-            for s in route.steps where !s.instructions.isEmpty {
-                let pts = s.polyline.points()
-                let end = pts[max(0, s.polyline.pointCount - 1)].coordinate
-                list.append(NavStep(text: s.instructions, lat: end.latitude, lon: end.longitude, radius: drive ? 40 : 20))
+            if via.isEmpty {
+                let routes = try await request(.forCurrentLocation(), p.coordinate, alternates: true)
+                if routes.isEmpty { throw GhostError("No route found.") }
+                return routes.prefix(3).map { candidate([$0], mode: mode, to: p, title: $0.name.isEmpty ? "" : "via " + $0.name) }
             }
-            if list.isEmpty { list = [NavStep(text: "Go to " + p.name, lat: p.lat, lon: p.lon)] }
-            let pts = route.polyline.points()
-            begin(drive ? .drive : .walk, to: p, steps: list,
-                  path: (0 ..< route.polyline.pointCount).map { pts[$0].coordinate },
-                  arrival: Date().addingTimeInterval(route.expectedTravelTime))
+            var parts: [MKRoute] = []
+            var from = MKMapItem.forCurrentLocation()
+            for c in via + [p.coordinate] {
+                guard let r = try await request(from, c, alternates: false).first else { throw GhostError("No route through that pin.") }
+                parts.append(r)
+                from = MKMapItem(placemark: MKPlacemark(coordinate: c))
+            }
+            return [candidate(parts, mode: mode, to: p, title: "via \(via.count) pin\(via.count > 1 ? "s" : "")")]
         } catch {
             self.error = "Route failed: " + error.localizedDescription
+            return []
         }
-        busy = false
-        onChange()
     }
 
-    // MARK: BKK (FUTÁR trip planner)
+    /// The glasses' quick way: the first Apple route, started at once.
+    func startApple(to p: RoutePlace, drive: Bool) async {
+        if let c = await appleCandidates(to: p, drive: drive).first { start(c, to: p) }
+    }
 
-    /// BKK trip options: public transport (+ walking), or bike = BKK's bicycle routing (Apple Maps has no bike routes).
+    private func candidate(_ parts: [MKRoute], mode: Mode, to p: RoutePlace, title: String) -> RouteCandidate {
+        let all = parts.flatMap(\.steps)
+        var list: [NavStep] = []
+        var prevLine: MKPolyline?
+        for s in all {
+            defer { prevLine = s.polyline }
+            guard !s.instructions.isEmpty, s.polyline.pointCount > 0 else { continue }
+            let start = s.polyline.points()[0].coordinate
+            let turn = Self.classify(text: s.instructions, before: prevLine, after: s.polyline)
+            list.append(NavStep(text: s.instructions, street: Self.street(from: s.instructions), lat: start.latitude,
+                                lon: start.longitude, radius: mode == .drive ? 35 : 18, turn: turn))
+        }
+        list.append(NavStep(text: "Arrive: " + p.name, street: p.name, lat: p.lat, lon: p.lon, radius: mode == .drive ? 40 : 20, turn: .arrive))
+        let path = parts.flatMap { r in (0 ..< r.polyline.pointCount).map { r.polyline.points()[$0].coordinate } }
+        let secs = parts.reduce(0) { $0 + $1.expectedTravelTime }
+        let metres = parts.reduce(0) { $0 + $1.distance }
+        let summary = "\(Int((secs / 60).rounded())) MIN · " + Self.km(metres) + (title.isEmpty ? "" : " · " + title)
+        return RouteCandidate(mode: mode, title: title, seconds: secs, meters: metres, steps: list, path: path,
+                              end: Date().addingTimeInterval(secs), summary: summary)
+    }
+
+    static func km(_ m: Double) -> String { m < 1000 ? "\(Int(m / 10) * 10) M" : String(format: "%.1f KM", m / 1000) }
+
+    /// "Turn right onto Andrássy út" → "Andrássy út" (else the whole sentence).
+    private static func street(from s: String) -> String {
+        for key in [" onto ", " on ", " toward ", " to "] {
+            if let r = s.range(of: key, options: .backwards) { return String(s[r.upperBound...]) }
+        }
+        return s
+    }
+
+    private static func bearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let la1 = a.latitude * .pi / 180, la2 = b.latitude * .pi / 180
+        let dl = (b.longitude - a.longitude) * .pi / 180
+        let y = sin(dl) * cos(la2)
+        let x = cos(la1) * sin(la2) - sin(la1) * cos(la2) * cos(dl)
+        return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    /// The arrow for an Apple step: words for roundabouts / keep left-right / U-turns (English + Hungarian), otherwise
+    /// the angle between the road before the turn and after it.
+    private static func classify(text: String, before: MKPolyline?, after: MKPolyline) -> NavTurn {
+        let t = text.lowercased()
+        if t.contains("roundabout") || t.contains("körforgalom") || t.contains("rotary") {
+            let n = t.range(of: "\\d+", options: .regularExpression).flatMap { Int(t[$0]) }
+            return .roundabout(n)
+        }
+        if t.contains("u-turn") || t.contains("megfordul") { return .uturn }
+        if t.contains("keep left") || t.contains("stay left") || t.contains("tartson balra") { return .keepLeft }
+        if t.contains("keep right") || t.contains("stay right") || t.contains("tartson jobbra") { return .keepRight }
+        guard let before, before.pointCount > 1, after.pointCount > 1 else { return .straight }
+        let bp = before.points(), ap = after.points()
+        let corner = ap[0].coordinate
+        let cornerLoc = CLLocation(latitude: corner.latitude, longitude: corner.longitude)
+        // a point ~20 m before the corner and ~20 m after it (short segments make bad angles)
+        var inPt = bp[0].coordinate
+        for i in stride(from: before.pointCount - 2, through: 0, by: -1) {
+            inPt = bp[i].coordinate
+            if cornerLoc.distance(from: CLLocation(latitude: inPt.latitude, longitude: inPt.longitude)) > 20 { break }
+        }
+        var outPt = ap[after.pointCount - 1].coordinate
+        for i in 1 ..< after.pointCount {
+            outPt = ap[i].coordinate
+            if cornerLoc.distance(from: CLLocation(latitude: outPt.latitude, longitude: outPt.longitude)) > 20 { break }
+        }
+        var d = bearing(corner, outPt) - bearing(inPt, corner)
+        while d > 180 { d -= 360 }
+        while d < -180 { d += 360 }
+        switch abs(d) {
+        case ..<20: return .straight
+        case ..<50: return d > 0 ? .slightRight : .slightLeft
+        case ..<130: return d > 0 ? .right : .left
+        case ..<165: return d > 0 ? .sharpRight : .sharpLeft
+        default: return .uturn
+        }
+    }
+
+    // MARK: BKK (FUTÁR trip planner): public transport, or bike
+
     func planTransit(to p: RoutePlace, bike: Bool = false) async {
         error = nil
         options = []
@@ -267,19 +387,17 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    func startTransit(_ o: TransitOption, to p: RoutePlace) {
-        begin(.transit, to: p, steps: o.steps, path: o.path, arrival: o.end)
-    }
+    func startTransit(_ o: RouteCandidate, to p: RoutePlace) { start(o, to: p) }
 
     private func currentLocation() async -> CLLocation? {
-        for _ in 0 ..< 20 {   // up to 10 s for the first fix
+        for _ in 0 ..< 20 {
             if let l = location { return l }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         return location
     }
 
-    static func parsePlan(_ data: Data, to p: RoutePlace, bike: Bool = false) throws -> [TransitOption] {
+    static func parsePlan(_ data: Data, to p: RoutePlace, bike: Bool = false) throws -> [RouteCandidate] {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw GhostError("BKK: unreadable answer.") }
         let entry = (root["data"] as? [String: Any])?["entry"] as? [String: Any] ?? [:]
         let plan = entry["plan"] as? [String: Any] ?? entry
@@ -292,48 +410,50 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             var steps: [NavStep] = []
             var path: [CLLocationCoordinate2D] = []
             var lines: [String] = []
+            var metres = 0.0
             for (li, leg) in legs.enumerated() {
                 let mode = leg["mode"] as? String ?? "WALK"
                 let from = leg["from"] as? [String: Any] ?? [:]
                 let to = leg["to"] as? [String: Any] ?? [:]
                 let toName = to["name"] as? String ?? p.name
+                metres += num(leg["distance"])
                 if let g = (leg["legGeometry"] as? [String: Any])?["points"] as? String { path += decodePolyline(g) }
+                let last = li == legs.count - 1
                 if mode == "WALK" || mode == "BICYCLE" {
-                    let ws = leg["steps"] as? [[String: Any]] ?? []
-                    for (i, s) in ws.enumerated() {
+                    // each street step happens AT its own point (its turn), then the leg ends at `to`
+                    for (i, s) in (leg["steps"] as? [[String: Any]] ?? []).enumerated() where i > 0 {
                         let street = (s["bogusName"] as? Bool == true ? nil : s["streetName"] as? String) ?? "the path"
-                        let dir = direction(s["relativeDirection"] as? String, first: i == 0)
-                        let target = i + 1 < ws.count ? ws[i + 1] : to
-                        steps.append(NavStep(text: "\(dir) \(street)  (\(Int(num(s["distance"]))) m)",
-                                             lat: num(target["lat"]), lon: num(target["lon"]), radius: 20))
+                        let turn = direction(s["relativeDirection"] as? String)
+                        steps.append(NavStep(text: street, street: street, lat: num(s["lat"]), lon: num(s["lon"]), radius: 18, turn: turn))
                     }
-                    if ws.isEmpty || li == legs.count - 1 {   // the street steps end where the leg ends; say where
-                        steps.append(NavStep(text: (mode == "BICYCLE" ? "Ride to " : "Walk to ") + "\(toName)  (\(Int(num(leg["distance"]))) m)",
-                                             lat: num(to["lat"]), lon: num(to["lon"]), radius: 25))
-                    }
+                    steps.append(NavStep(text: (last ? "Arrive: " : "To the stop: ") + toName, street: toName,
+                                         lat: num(to["lat"]), lon: num(to["lon"]), radius: 25, turn: last ? .arrive : .straight))
                 } else {
                     let line = lineName(mode, leg["routeShortName"] as? String)
                     lines.append(line)
                     let head = leg["headsign"] as? String ?? ""
                     let dep = date(leg["startTime"]) ?? date(from["departure"])
                     let delay = Int(num(leg["departureDelay"]) / 60)
+                    let when = dep.map { tf.string(from: $0) } ?? ""
+                    steps.append(NavStep(text: "Take \(line) → \(head)", street: "→ " + head + (delay > 0 ? "  (+\(delay) min)" : ""),
+                                         lat: num(from["lat"]), lon: num(from["lon"]), radius: 60, turn: .board(line),
+                                         big: line + (when.isEmpty ? "" : "  " + when)))
                     let stops = (leg["intermediateStops"] as? [Any])?.count
-                    let when = dep.map { " at " + tf.string(from: $0) } ?? ""
-                    let late = delay > 0 ? " (+\(delay) min)" : ""
-                    steps.append(NavStep(text: "Take \(line) → \(head)\(when)\(late) from \(from["name"] as? String ?? "the stop")",
-                                         lat: num(from["lat"]), lon: num(from["lon"]), radius: 60))
-                    let arr = date(leg["endTime"]).map { " (" + tf.string(from: $0) + ")" } ?? ""
-                    steps.append(NavStep(text: "Ride \(stops.map { "\($0 + 1) stops" } ?? "") · get off at \(toName)\(arr)",
-                                         lat: num(to["lat"]), lon: num(to["lon"]), radius: 120))
+                    let arr = date(leg["endTime"]).map { tf.string(from: $0) } ?? ""
+                    steps.append(NavStep(text: "Get off at \(toName)", street: toName, lat: num(to["lat"]), lon: num(to["lon"]),
+                                         radius: 120, turn: .alight,
+                                         big: (stops.map { "\($0 + 1) STOPS" } ?? "GET OFF") + (arr.isEmpty ? "" : "  " + arr)))
                 }
             }
-            if steps.isEmpty { steps = [NavStep(text: "Go to " + p.name, lat: p.lat, lon: p.lon)] }
+            if steps.isEmpty { steps = [NavStep(text: "Go to " + p.name, street: p.name, lat: p.lat, lon: p.lon, turn: .arrive)] }
             let start = date(it["startTime"]) ?? Date()
             let end = date(it["endTime"]) ?? start.addingTimeInterval(num(it["duration"]))
             let mins = Int((end.timeIntervalSince(start) / 60).rounded())
             let summary = "\(tf.string(from: start))–\(tf.string(from: end))  \(mins) MIN  "
-                + (lines.isEmpty ? (bike ? "BIKE" : "WALK") : lines.joined(separator: " › "))
-            return TransitOption(summary: summary, start: start, end: end, steps: steps, path: path)
+                + (lines.isEmpty ? (bike ? "BIKE " + km(metres) : "WALK") : lines.joined(separator: " › "))
+            return RouteCandidate(mode: bike ? .bike : .transit, title: lines.joined(separator: " › "),
+                                  seconds: end.timeIntervalSince(start), meters: metres, steps: steps, path: path,
+                                  end: end, summary: summary)
         }
     }
 
@@ -344,7 +464,6 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         return 0
     }
 
-    /// BKK times: epoch milliseconds (a number or a string), or an ISO date.
     private static func date(_ v: Any?) -> Date? {
         if let s = v as? String, s.contains("-"), let d = ISO8601DateFormatter().date(from: s) { return d }
         let ms = num(v)
@@ -364,21 +483,20 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    private static func direction(_ d: String?, first: Bool) -> String {
-        if first { return "Start on" }
+    private static func direction(_ d: String?) -> NavTurn {
         switch d ?? "" {
-        case "LEFT", "HARD_LEFT": return "Turn left onto"
-        case "SLIGHTLY_LEFT": return "Bear left onto"
-        case "RIGHT", "HARD_RIGHT": return "Turn right onto"
-        case "SLIGHTLY_RIGHT": return "Bear right onto"
-        case "UTURN_LEFT", "UTURN_RIGHT": return "Turn around onto"
-        case "CIRCLE_CLOCKWISE", "CIRCLE_COUNTERCLOCKWISE": return "Roundabout onto"
-        case "ELEVATOR": return "Take the lift to"
-        default: return "Continue on"
+        case "LEFT": return .left
+        case "HARD_LEFT": return .sharpLeft
+        case "SLIGHTLY_LEFT": return .slightLeft
+        case "RIGHT": return .right
+        case "HARD_RIGHT": return .sharpRight
+        case "SLIGHTLY_RIGHT": return .slightRight
+        case "UTURN_LEFT", "UTURN_RIGHT": return .uturn
+        case "CIRCLE_CLOCKWISE", "CIRCLE_COUNTERCLOCKWISE": return .roundabout(nil)
+        default: return .straight
         }
     }
 
-    /// Google encoded polyline (precision 5), as OTP sends it.
     static func decodePolyline(_ s: String) -> [CLLocationCoordinate2D] {
         var out: [CLLocationCoordinate2D] = []
         let bytes = Array(s.utf8)
@@ -405,21 +523,30 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: running
 
-    private func begin(_ m: Mode, to p: RoutePlace, steps list: [NavStep], path pts: [CLLocationCoordinate2D], arrival a: Date?) {
-        mode = m
+    func start(_ c: RouteCandidate, to p: RoutePlace) {
+        mode = c.mode
         destination = p
-        steps = list
-        path = pts
-        arrival = a
+        steps = c.steps
+        path = c.path
+        arrival = c.end
         arrived = false
         stepIndex = 0
-        // skip steps you're already at (e.g. "Start on ..." while standing at its end)
-        if let l = location {
-            while stepIndex < steps.count - 1, l.distance(from: steps[stepIndex].location) < steps[stepIndex].radius { stepIndex += 1 }
+        nearBoard = false
+        if let l = location {   // skip steps you're already past (e.g. the first corner while standing at it)
+            while stepIndex < steps.count - 1, l.distance(from: steps[stepIndex].location) < steps[stepIndex].radius,
+                  { if case .board = steps[stepIndex].turn { return false } else { return true } }() {
+                stepIndex += 1
+            }
         }
+        if path.count > 1 { heading = Self.bearing(path[0], path[min(path.count - 1, 3)]) }
         remember(p)
         mapAt = nil
+        routeSerial += 1
+        streets = []
+        streetsTried = .distantPast
         startLocation()
+        ensureStreets()
+        onChange()
     }
 
     func stop() {
@@ -429,31 +556,102 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         arrived = false
         options = []
         stopLocation()
+        onChange()
     }
 
-    // MARK: minimap (north up: the route, the next point as a ring, you as a dot; ~600 m across)
+    // MARK: streets for the minimap (OpenStreetMap through the public Overpass API; only your position is sent)
 
-    private var mapAt: (date: Date, loc: CLLocation?, step: Int, key: String)?
+    private struct Street { var pts: [CLLocationCoordinate2D]; var rank: Int }
+    private var streets: [Street] = []
+    private var routeSerial = 0
+    private var streetsRoute = -1
+    private var streetsLoading = false
+    private var streetsTried = Date.distantPast
 
-    /// The picture's key changes at most every 10 s (and only when you moved ~20 m or the step changed),
-    /// so the glasses get a new picture rarely.
+    /// The streets along the WHOLE route, downloaded once when it starts (the servers take ~20-30 s per request, so
+    /// asking as you move would be too slow). Retried after a minute if it failed. Until then: the route line only.
+    private func ensureStreets() {
+        guard running, !streetsLoading, streetsRoute != routeSerial, path.count > 1,
+              Date().timeIntervalSince(streetsTried) > 60 else { return }
+        streetsLoading = true
+        streetsTried = Date()
+        let serial = routeSerial
+        let every = max(1, path.count / 60)
+        var pts = stride(from: 0, to: path.count, by: every).map { path[$0] }
+        if let last = path.last { pts.append(last) }
+        let line = pts.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ",")
+        let foot = mode != .drive
+        let types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link"
+            + (foot ? "|pedestrian|footway|cycleway|path" : "")
+        let q = "[out:json][timeout:60];way(around:\(foot ? 300 : 250),\(line))[\"highway\"~\"^(\(types))$\"];out tags geom;"
+        Task {
+            defer { streetsLoading = false }
+            for server in ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"] {
+                var req = URLRequest(url: URL(string: server)!, timeoutInterval: 75)
+                req.httpMethod = "POST"
+                req.setValue("GhostProject (personal smart-glasses navigation)", forHTTPHeaderField: "User-Agent")
+                req.httpBody = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")).data(using: .utf8)
+                guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let els = root["elements"] as? [[String: Any]] else { continue }
+                guard serial == routeSerial else { return }   // another route started meanwhile
+                streets = els.compactMap { e in
+                    let hw = (e["tags"] as? [String: Any])?["highway"] as? String ?? ""
+                    let pts = (e["geometry"] as? [[String: Any]] ?? []).map { CLLocationCoordinate2D(latitude: Self.num($0["lat"]), longitude: Self.num($0["lon"])) }
+                    guard pts.count > 1 else { return nil }
+                    let rank: Int
+                    switch hw {
+                    case "motorway", "trunk", "primary", "motorway_link", "trunk_link", "primary_link": rank = 3
+                    case "secondary", "tertiary", "secondary_link": rank = 2
+                    case "residential", "unclassified", "living_street", "pedestrian": rank = 1
+                    default: rank = 0
+                    }
+                    return Street(pts: pts, rank: rank)
+                }
+                streetsRoute = serial
+                mapAt = nil   // redraw with the streets
+                onChange()
+                return
+            }
+        }
+    }
+
+    // MARK: minimap: heading-up (rotates with your direction), streets grey, the route bright, you as an arrow
+
+    private var mapAt: (date: Date, loc: CLLocation?, heading: Double, step: Int, key: String)?
+
+    /// A new picture at most every 4 s, and only when you moved ~8 m, turned ~12° or the step changed.
     func minimapKey() -> String {
         let l = location
-        if let m = mapAt, Date().timeIntervalSince(m.date) < 10 || (m.step == stepIndex && (l.map { m.loc?.distance(from: $0) ?? 999 } ?? 0) < 20) {
-            return m.key
+        if let m = mapAt {
+            let movedFar = (l.map { m.loc?.distance(from: $0) ?? 999 } ?? 0) >= 8
+            var dh = abs(m.heading - heading).truncatingRemainder(dividingBy: 360)
+            if dh > 180 { dh = 360 - dh }
+            if Date().timeIntervalSince(m.date) < 4 || (!movedFar && dh < 12 && m.step == stepIndex) { return m.key }
         }
         let key = "map:\(stepIndex):\(Int(Date().timeIntervalSince1970))"
-        mapAt = (Date(), l, stepIndex, key)
+        mapAt = (Date(), l, heading, stepIndex, key)
         return key
     }
 
     func minimap(w: Int, h: Int) -> String {
         let center = mapAt?.loc?.coordinate ?? location?.coordinate ?? path.first ?? CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402)
-        let mpp = 3.0   // metres per pixel
+        let mpp = mode == .drive ? 5.0 : 2.5   // metres per pixel
         let k = cos(center.latitude * .pi / 180)
+        let th = (mapAt?.heading ?? heading) * .pi / 180
+        let cx = CGFloat(w) / 2, cy = CGFloat(h) * 0.68   // you: a bit below the middle (more road ahead)
         func pt(_ c: CLLocationCoordinate2D) -> CGPoint {
-            CGPoint(x: CGFloat((c.longitude - center.longitude) * 111_320 * k / mpp) + CGFloat(w) / 2,
-                    y: CGFloat(-(c.latitude - center.latitude) * 110_540 / mpp) + CGFloat(h) / 2)
+            let dx = (c.longitude - center.longitude) * 111_320 * k / mpp
+            let dy = (c.latitude - center.latitude) * 110_540 / mpp
+            let x = dx * cos(th) - dy * sin(th)
+            let y = dx * sin(th) + dy * cos(th)
+            return CGPoint(x: cx + CGFloat(x), y: cy - CGFloat(y))
+        }
+        func line(_ pts: [CLLocationCoordinate2D], _ ctx: CGContext) {
+            guard pts.count > 1 else { return }
+            ctx.move(to: pt(pts[0]))
+            for c in pts.dropFirst() { ctx.addLine(to: pt(c)) }
+            ctx.strokePath()
         }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -462,31 +660,120 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             let ctx = r.cgContext
             UIColor.black.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            for s in streets.sorted(by: { $0.rank < $1.rank }) {
+                UIColor(white: s.rank >= 2 ? 0.55 : 0.38, alpha: 1).setStroke()
+                ctx.setLineWidth([1, 1.5, 2.5, 3.5][s.rank])
+                line(s.pts, ctx)
+            }
+            UIColor.white.setStroke()
+            ctx.setLineWidth(5)
+            line(Array(path), ctx)
+            if stepIndex < steps.count {
+                let p = pt(steps[stepIndex].location.coordinate)
+                ctx.setLineWidth(2)
+                ctx.strokeEllipse(in: CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16))
+            }
+            // you: an arrow pointing up (the direction you're going)
+            let me = UIBezierPath()
+            me.move(to: CGPoint(x: cx, y: cy - 9))
+            me.addLine(to: CGPoint(x: cx + 7, y: cy + 7))
+            me.addLine(to: CGPoint(x: cx, y: cy + 3))
+            me.addLine(to: CGPoint(x: cx - 7, y: cy + 7))
+            me.close()
+            UIColor.black.setStroke()
+            me.lineWidth = 3
+            me.stroke()
+            UIColor.white.setFill()
+            me.fill()
             UIColor.white.setStroke()
             ctx.setLineWidth(1)
             ctx.stroke(CGRect(x: 0.5, y: 0.5, width: CGFloat(w) - 1, height: CGFloat(h) - 1))
-            if path.count > 1 {
-                ctx.setLineWidth(3)
-                ctx.setLineCap(.round)
-                ctx.setLineJoin(.round)
-                ctx.move(to: pt(path[0]))
-                for c in path.dropFirst() { ctx.addLine(to: pt(c)) }
+        }
+        return img.pngData()?.base64EncodedString() ?? ""
+    }
+
+    // MARK: the turn arrow (bottom left of the lens)
+
+    static func turnIcon(_ t: NavTurn, w: Int, h: Int) -> String {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let W = CGFloat(w), H = CGFloat(h)
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { r in
+            let ctx = r.cgContext
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            UIColor.white.setStroke()
+            UIColor.white.setFill()
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setLineWidth(9)
+            let base = CGPoint(x: W / 2, y: H - 8), mid = CGPoint(x: W / 2, y: H * 0.5)
+            func arrow(_ pts: [CGPoint]) {
+                ctx.move(to: pts[0])
+                for p in pts.dropFirst() { ctx.addLine(to: p) }
                 ctx.strokePath()
+                let a = pts[pts.count - 2], b = pts[pts.count - 1]
+                let ang = atan2(b.y - a.y, b.x - a.x)
+                let len: CGFloat = 20, spread: CGFloat = .pi / 4.2
+                let head = UIBezierPath()
+                head.move(to: CGPoint(x: b.x + cos(ang) * 6, y: b.y + sin(ang) * 6))
+                head.addLine(to: CGPoint(x: b.x - cos(ang - spread) * len, y: b.y - sin(ang - spread) * len))
+                head.addLine(to: CGPoint(x: b.x - cos(ang + spread) * len, y: b.y - sin(ang + spread) * len))
+                head.close()
+                head.fill()
             }
-            if stepIndex < steps.count {
-                let p = pt(CLLocationCoordinate2D(latitude: steps[stepIndex].lat, longitude: steps[stepIndex].lon))
-                ctx.setLineWidth(2)
-                ctx.strokeEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+            func text(_ s: String, size: CGFloat, at c: CGPoint, color: UIColor = .white) {
+                let a = NSAttributedString(string: s, attributes: [.font: UIFont.boldSystemFont(ofSize: size), .foregroundColor: color])
+                let sz = a.size()
+                a.draw(at: CGPoint(x: c.x - sz.width / 2, y: c.y - sz.height / 2))
             }
-            if let me = location?.coordinate {
-                let p = pt(me)
-                UIColor.white.setFill()
-                ctx.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
-                UIColor.black.setFill()
-                ctx.fillEllipse(in: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4))
+            switch t {
+            case .straight: arrow([base, CGPoint(x: W / 2, y: 14)])
+            case .right: arrow([base, mid, CGPoint(x: W - 14, y: H * 0.5)])
+            case .left: arrow([base, mid, CGPoint(x: 14, y: H * 0.5)])
+            case .slightRight: arrow([base, CGPoint(x: W / 2, y: H * 0.58), CGPoint(x: W - 20, y: 18)])
+            case .slightLeft: arrow([base, CGPoint(x: W / 2, y: H * 0.58), CGPoint(x: 20, y: 18)])
+            case .sharpRight: arrow([base, CGPoint(x: W / 2, y: H * 0.3), CGPoint(x: W - 16, y: H * 0.72)])
+            case .sharpLeft: arrow([base, CGPoint(x: W / 2, y: H * 0.3), CGPoint(x: 16, y: H * 0.72)])
+            case .keepRight, .keepLeft:
+                let right = t == .keepRight
+                UIColor(white: 0.4, alpha: 1).setStroke()
+                ctx.move(to: base); ctx.addLine(to: CGPoint(x: W / 2, y: 14)); ctx.strokePath()
+                UIColor.white.setStroke()
+                arrow([base, CGPoint(x: W / 2, y: H * 0.62), CGPoint(x: right ? W - 22 : 22, y: 22)])
+            case .uturn:
+                ctx.move(to: base)
+                ctx.addLine(to: CGPoint(x: W * 0.62, y: H * 0.4))
+                ctx.addArc(center: CGPoint(x: W * 0.42, y: H * 0.4), radius: W * 0.2, startAngle: 0, endAngle: .pi, clockwise: true)
+                ctx.strokePath()
+                arrow([CGPoint(x: W * 0.22, y: H * 0.4), CGPoint(x: W * 0.22, y: H * 0.72)])
+            case let .roundabout(n):
+                let c = CGPoint(x: W / 2, y: H * 0.45), rad = W * 0.2
+                ctx.setLineWidth(7)
+                ctx.strokeEllipse(in: CGRect(x: c.x - rad, y: c.y - rad, width: rad * 2, height: rad * 2))
+                ctx.setLineWidth(9)
+                ctx.move(to: base); ctx.addLine(to: CGPoint(x: c.x, y: c.y + rad)); ctx.strokePath()
+                arrow([CGPoint(x: c.x + rad * 0.7, y: c.y - rad * 0.7), CGPoint(x: W - 12, y: 12)])
+                if let n { text("\(n)", size: 22, at: c) }
+            case .arrive:
+                ctx.setLineWidth(6)
+                ctx.strokeEllipse(in: CGRect(x: W / 2 - 30, y: H / 2 - 30, width: 60, height: 60))
+                ctx.fillEllipse(in: CGRect(x: W / 2 - 13, y: H / 2 - 13, width: 26, height: 26))
+            case let .board(line):
+                let box = CGRect(x: 6, y: H * 0.2, width: W - 12, height: H * 0.6)
+                UIBezierPath(roundedRect: box, cornerRadius: 12).fill()
+                let label = line.replacingOccurrences(of: "TROLLEY ", with: "").replacingOccurrences(of: "TRAM ", with: "")
+                    .replacingOccurrences(of: "BUS ", with: "")
+                text(label, size: label.count > 3 ? 22 : 34, at: CGPoint(x: W / 2, y: H / 2), color: .black)
+            case .alight:
+                ctx.setLineWidth(6)
+                ctx.stroke(CGRect(x: 10, y: 10, width: W - 20, height: H * 0.42))
+                ctx.setLineWidth(9)
+                arrow([CGPoint(x: W / 2, y: H * 0.32), CGPoint(x: W / 2, y: H - 12)])
             }
-            let n = NSAttributedString(string: "N", attributes: [.font: UIFont.boldSystemFont(ofSize: 12), .foregroundColor: UIColor.white])
-            n.draw(at: CGPoint(x: 4, y: 2))
         }
         return img.pngData()?.base64EncodedString() ?? ""
     }

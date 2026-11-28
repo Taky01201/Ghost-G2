@@ -569,3 +569,21 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 - 0.26.4: Taki chose B. Sleep mode = page reset into layout .off: ONE small text box top right (488,4,88x40) with the
   clock, updated once a minute. Any touch wakes (reset back). If the G2 still sends system_exit on that page, the
   fallback is the 0.26.2 way (same page blanked, frame edge stays). Lens.blanked kept for that.
+
+### 0.27.0 (2026-11-28): Route redone (Taki's layout + phone planner)
+- PHONE Route tab (RoutePlanner.swift): search → whole route on an Apple map, alternatives grey (tap one in the card),
+  long-press the map = "via" pin (walk/car; route = one MKDirections request per part, joined), tap pin = remove,
+  Walk / Car / Bike / BKK, "Start on glasses" (Lens.openNav). Running route banner with End.
+  Tabs: Route, Documents, ChatGPT, To-do, Settings. Remote moved into Settings → "Remote & lens preview".
+  (The Apple Maps APP can't hand a chosen route to other apps; told Taki.)
+- LENS nav layout (Taki): top left EMPTY; top right minimap 200x160 at x 376 (2 picture tiles) + "km LEFT / ARRIVE
+  hh:mm / clock" under it; bottom left the turn arrow picture 96x96 + distance (or "M2  14:08") and street. No head,
+  no "HOLD: END" hint (hold still opens End route).
+- Arrows (NavTurn): Apple = no turn type → angle between ~20 m before and after the corner + words (roundabout + exit
+  number, keep left/right, U-turn; EN + HU). BKK = relativeDirection. Board (line box) / get off / arrive icons.
+  Apple steps now point at the step's START (the maneuver point); BKK walk steps at their own point (both were off by
+  one before). Board step: advances once you're >200 m from the stop after being near it (you're on board).
+- Minimap: heading-up (GPS course while moving), streets from OpenStreetMap (Overpass, along the WHOLE route once at
+  start, ~20-30 s, 2 servers, retry after 60 s; only the route line is sent), streets grey by rank, route white 5 px,
+  next point ring, you = arrow at 68% height; walk 2.5 m/px, car 5 m/px; new picture max every 4 s.
+- NOT verified on hardware: arrow/minimap look on the lens, picture speed, GPS course, BKK answer parsing.
