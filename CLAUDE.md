@@ -523,3 +523,21 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
    → 2026-11-28 Taki: stays on YouTube Music. Away from home it cannot be controlled (told him). Only option to
      build: control YouTube Music playing ON THE PC via Ghost PC (media keys + now playing), if he wants it.
 5. Later: camera control.
+
+### 0.26.0 (2026-11-28): To-do + Route (maps + BKK)
+- TO-DO (Todos.swift, todos.json): lens Apps → To-do: + ADD (keyboard), "[  ] / [x]" tap = toggle, CLEAR DONE,
+  hold = add by voice (release = saved). Phone: To-do tab. Ghost tools add_todo / complete_todo; list in its context.
+- ROUTE (Route.swift, Navigator): Apps → Route: CONTINUE (running) / + NEW ROUTE (keyboard or hold = voice) / recent.
+  Search = Apple MKLocalSearch near you. Then WALK / CAR = Apple MKDirections (turn by turn); BKK = FUTÁR plan-trip
+  (https://futar.bkk.hu/api/query/v1/ws/otp/api/where/plan-trip.json, mode TRANSIT,WALK; key = Keychain "bkk", phone
+  Settings → BKK); BIKE = the same BKK planner with mode BICYCLE (Apple has no bike routes).
+  NAV layout: head "→ DEST clock", left = step + "IN 120 M" + THEN, right = 200x100 minimap (route line, next point
+  ring, you; north up, ~3 m/px, own drawing, no map tiles; new picture at most every 10 s) + STEP n/N, left, ARRIVE.
+  Steps advance by GPS (radius 20 m walk, 40 car, 60 at a stop, 120 to get off; metro underground = swipe down).
+  Swipe = steps, hold = End route, 2x tap = leave (keeps running). Background location (UIBackgroundModes location).
+  Ghost tool start_route(destination, mode walk|transit|bike|drive).
+- Google Maps: not used. Its app gives no route to other apps; Google's Routes API needs a Google Cloud key with
+  billing (card). Offered to Taki as an option.
+- Phone tabs now: Remote, Documents, ChatGPT, To-do, Settings (Glasses tab moved into Settings → "Glasses, lens & log").
+- NOT yet verified: the BKK answer format (parsed from the official OpenAPI spec, not a live call), GPS step
+  advancing outdoors, minimap readability on the lens.

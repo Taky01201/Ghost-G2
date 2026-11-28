@@ -45,6 +45,11 @@
     <key>UIBackgroundModes</key>
     <array>
         <string>bluetooth-central</string>
+        <string>location</string>
     </array>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>GhostProject shows your route on the glasses (Apps → Route): where you are and the next turn.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>GhostProject keeps your route going on the glasses while the phone is locked.</string>
 </dict>
 </plist>

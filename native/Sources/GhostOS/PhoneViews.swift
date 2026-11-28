@@ -10,12 +10,13 @@ struct ContentView: View {
     var body: some View {
         TabView {
             RemoteTab().tabItem { Label("Remote", systemImage: "hand.tap") }
-            GlassesTab().tabItem { Label("Glasses", systemImage: "eyeglasses") }
             DocumentsTab().tabItem { Label("Documents", systemImage: "doc.text") }
             ChatsTab().tabItem { Label("ChatGPT", systemImage: "bubble.left.and.bubble.right") }
-            SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }
+            TodoTab().tabItem { Label("To-do", systemImage: "checklist") }
+            SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }   // Glasses is inside Settings now
         }
         .environmentObject(glasses.library)
+        .environmentObject(glasses.todos)
         .environmentObject(glasses.computers)
         // Typing a prompt for the lens: opens by itself when the glasses ask for text (tap at the end of a Claude chat).
         .sheet(isPresented: Binding(get: { glasses.compose?.mode == .phone },
@@ -60,12 +61,68 @@ struct ComposeSheet: View {
 
 // MARK: Glasses
 
+// MARK: To-do
+
+struct TodoTab: View {
+    @EnvironmentObject var todos: Todos
+    @State private var new = ""
+
+    var body: some View {
+        let open = todos.sorted.filter { !$0.done }
+        let done = todos.sorted.filter(\.done)
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("Add a to-do", text: $new).onSubmit(add)
+                        Button("Add", action: add).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } footer: {
+                    Text("Also on the glasses (Apps → To-do: tap = done, hold = add by voice), and Ghost can add to it (4 taps).")
+                }
+                Section("To do (\(open.count))") {
+                    ForEach(open) { row($0) }
+                        .onDelete { idx in idx.map { open[$0].id }.forEach(todos.remove) }
+                }
+                if !done.isEmpty {
+                    Section("Done") {
+                        ForEach(done) { row($0) }
+                            .onDelete { idx in idx.map { done[$0].id }.forEach(todos.remove) }
+                        Button("Clear done", role: .destructive) { todos.clearDone() }
+                    }
+                }
+            }
+            .navigationTitle("To-do")
+        }
+    }
+
+    private func row(_ t: Todo) -> some View {
+        Button { todos.toggle(t.id) } label: {
+            HStack {
+                Image(systemName: t.done ? "checkmark.circle.fill" : "circle")
+                Text(t.text).strikethrough(t.done).foregroundStyle(t.done ? .secondary : .primary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func add() {
+        todos.add(new)
+        new = ""
+    }
+}
+
 struct GlassesTab: View {
     @EnvironmentObject var glasses: Glasses
     @State private var text = "Hello from Ghost OS"
+    /// Inside Settings (no own navigation).
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
+        if embedded { content } else { NavigationStack { content } }
+    }
+
+    private var content: some View {
             List {
                 Section("Glasses") {
                     Text(glasses.status)
@@ -105,7 +162,6 @@ struct GlassesTab: View {
                 }
             }
             .navigationTitle("GhostProject \(ghostVersion)")
-        }
     }
 }
 
@@ -387,10 +443,29 @@ struct SettingsTab: View {
     @State private var pcAddress = ""
     @State private var pcCode = ""
     @State private var pairing = ""
+    @State private var bkk = ""
+    @State private var bkkNote = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink("Glasses, lens & log") { GlassesTab(embedded: true) }
+                }
+                Section {
+                    SecureField("BKK API key", text: $bkk)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Save BKK key") {
+                        Navigator.bkkKey = bkk.trimmingCharacters(in: .whitespacesAndNewlines)
+                        bkkNote = Navigator.bkkKey.isEmpty ? "Key removed." : "Saved on this iPhone (Keychain)."
+                    }
+                    if !bkkNote.isEmpty { Text(bkkNote).font(.footnote) }
+                } header: {
+                    Text("BKK (Route)")
+                } footer: {
+                    Text("Your key from opendata.bkk.hu. It stays on this iPhone only. Used for metro / tram / bus and bike routes on the glasses (Apps → Route).")
+                }
                 Section {
                     ForEach(computers.list) { c in
                         VStack(alignment: .leading) {
@@ -468,7 +543,7 @@ struct SettingsTab: View {
                 }
             }
             .navigationTitle("Settings")
-            .onAppear { key = library.apiKey }
+            .onAppear { key = library.apiKey; bkk = Navigator.bkkKey }
         }
     }
 }

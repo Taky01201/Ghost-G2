@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.25.1"
+let ghostVersion = "0.26.0"
 
 @main
 struct GhostOSApp: App {
@@ -32,6 +32,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     let computers = Computers()
     /// The next events from the iPhone's calendars (Welcome screen).
     let calendar = CalendarFeed()
+    let todos = Todos()
+    let nav = Navigator()
     /// A prompt being written for the lens (voice or phone keyboard); see Compose.swift.
     @Published var compose: Compose? {
         didSet { if compose != oldValue { lens.composeChanged() } }
@@ -88,6 +90,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         sdk.delegate = self
         computers.onChange = { [weak self] in self?.lens.computersChanged() }
         calendar.onChange = { [weak self] in self?.lens.computersChanged() }
+        todos.onChange = { [weak self] in self?.lens.todosChanged() }
+        nav.onChange = { [weak self] in self?.lens.navChanged() }
         calendar.requestAccess()
         PhoneNotify.ask()
         speech.onText = { [weak self] t in

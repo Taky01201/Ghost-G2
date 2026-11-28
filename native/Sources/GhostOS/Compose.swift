@@ -27,6 +27,9 @@ struct Compose: Equatable {
     /// A message for a ChatGPT chat (its id), or a new chat (newChat).
     var chat: String? = nil
     var newChat = false
+    /// A new item for the to-do list / a destination to search (Route).
+    var todo = false
+    var route = false
 }
 
 @MainActor

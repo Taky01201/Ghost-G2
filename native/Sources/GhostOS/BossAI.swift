@@ -13,12 +13,15 @@ enum BossAction: Equatable {
     case openTrading(computer: String?)
     case jumpToMarker(String)
     case setSetting(name: String, value: String)
+    case addTodo(String)
+    case completeTodo(String)
+    case startRoute(destination: String, mode: String)
 }
 
 enum BossAI {
     static var tools: [[String: Any]] { [
         fn("open_screen", "Open a Ghost screen on the glasses.",
-           ["screen": ["type": "string", "enum": ["welcome", "apps", "documents", "chatgpt", "pc", "settings", "glasses_info"]]],
+           ["screen": ["type": "string", "enum": ["welcome", "apps", "documents", "chatgpt", "pc", "todo", "route", "settings", "glasses_info"]]],
            ["screen"]),
         fn("open_document", "Open a document in the reader (use the exact name from the documents list).",
            ["name": ["type": "string"]], ["name"]),
@@ -30,6 +33,13 @@ enum BossAI {
            ["computer": ["type": "string"]], []),
         fn("jump_to_marker", "In the open document, jump to one of its \">>\" markers (exact name from the marker list).",
            ["marker": ["type": "string"]], ["marker"]),
+        fn("add_todo", "Add an item to Mark's to-do list.", ["text": ["type": "string"]], ["text"]),
+        fn("complete_todo", "Mark a to-do item done (text as in the to-do list).", ["text": ["type": "string"]], ["text"]),
+        fn("start_route", "Navigate somewhere on the glasses (search the place near Mark, then route to it).",
+           ["destination": ["type": "string", "description": "place name or address, as Mark said it"],
+            "mode": ["type": "string", "enum": ["walk", "transit", "bike", "drive"],
+                     "description": "transit = Budapest public transport (BKK); default walk"]],
+           ["destination"]),
         fn("set_setting", "Change a Ghost setting.",
            ["name": ["type": "string", "enum": ["notifications", "reading_mode"]],
             "value": ["type": "string", "description": "notifications: on/off; reading_mode: pages/scroll"]],
@@ -81,6 +91,9 @@ enum BossAI {
                 case "open_trading": actions.append(.openTrading(computer: a("computer")))
                 case "jump_to_marker": if let m = a("marker") { actions.append(.jumpToMarker(m)) }
                 case "set_setting": if let n = a("name"), let v = a("value") { actions.append(.setSetting(name: n, value: v)) }
+                case "add_todo": if let t = a("text") { actions.append(.addTodo(t)) }
+                case "complete_todo": if let t = a("text") { actions.append(.completeTodo(t)) }
+                case "start_route": if let d = a("destination") { actions.append(.startRoute(destination: d, mode: a("mode") ?? "walk")) }
                 default: break
                 }
                 messages.append(["role": "tool", "tool_call_id": call["id"] as? String ?? "", "content": "{\"ok\": true}"])

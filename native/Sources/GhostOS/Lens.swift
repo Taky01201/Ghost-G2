@@ -27,6 +27,8 @@ final class Lens {
         case claudes(String), claude(String, String)
         /// New conversation: browse a computer's folders (pc, path; "" = the drives), then start Claude in one.
         case folders(String, String), claudeStart(String, String)
+        /// To-do list; Route: start (recent + new), search results, how to go, BKK trip options, the running route.
+        case todo, route, routeResults, routeMode, transitOptions, nav
 
         var key: String {
             switch self {
@@ -37,6 +39,12 @@ final class Lens {
             case .docs: "docs"
             case .chats: "chats"
             case .pcs: "pcs"
+            case .todo: "todo"
+            case .route: "route"
+            case .routeResults: "routeResults"
+            case .routeMode: "routeMode"
+            case .transitOptions: "transitOptions"
+            case .nav: "nav"
             case let .pc(id): "pc:" + id
             case let .trading(id): "trading:" + id
             case let .claudes(id): "claudes:" + id
@@ -57,7 +65,8 @@ final class Lens {
     /// (the driver tiles it into 4 x 200x100, the G2's limit).
     /// reading = documents in the glasses' font: ONE text box over the whole lens (no title, no time; Taki: "fill it
     /// fully"), 10 lines of 556 px. The chapters menu / Ghost panel draw into the same box (no page switch).
-    private enum Layout { case home, full, split, picture, reading, off }
+    /// nav = the running route: head + steps (left) + minimap picture and totals (right).
+    private enum Layout { case home, full, split, picture, reading, off, nav }
 
     // MARK: auto display off (Settings): blank lens after N s without a touch; the next touch only wakes it.
     private var asleep = false
@@ -105,7 +114,11 @@ final class Lens {
 
     private func layoutFor(_ s: Screen) -> Layout {
         if asleep { return .off }
+        // writing (keyboard / voice) for anything but the Ghost pop-up uses the full text screen
+        if let c = glasses.compose, !c.boss { return .full }
         return switch s {
+        case .nav where menu == nil && bossPanel == nil: .nav
+        case .nav: .full
         case .trading: .split
         case .reader where picturePx != nil && menu == nil && glasses.compose == nil && bossPanel == nil: .picture
         case .reader: .reading
@@ -299,9 +312,121 @@ final class Lens {
             if action == "down" || action == "up" { tradingPage = tradingPage == 0 ? 1 : 0; render() }
         case .reader, .convo, .claude:
             textAction(action)
+        case .todo where action == "hold":
+            startTargetCompose(.voice, title: "TO-DO", todo: true)
+        case .route where action == "hold":
+            startTargetCompose(.voice, title: "WHERE TO?", route: true)
+        case .nav:
+            navAction(action)
         default:
             listAction(action)
         }
+    }
+
+    // MARK: to-do / route
+
+    /// Write a to-do or a destination: glasses keyboard (with TYPE ON PHONE) or voice (release = done).
+    private func startTargetCompose(_ mode: Compose.Mode, title: String, todo: Bool = false, route: Bool = false) {
+        glasses.compose = Compose(title: title, mode: mode, pc: "", session: "", todo: todo, route: route)
+        kbGroup = nil
+        kbSel = 0
+        if mode == .voice { glasses.startListening() }
+        render()
+    }
+
+    private enum RouteKind { case walk, transit, bike, drive }
+
+    private func startRoute(_ kind: RouteKind, to p: RoutePlace) {
+        let nav = glasses.nav
+        Task {
+            switch kind {
+            case .walk, .drive:
+                render()
+                await nav.startApple(to: p, drive: kind == .drive)
+                if nav.running { showNav() } else { render() }
+            case .transit, .bike:
+                push(.transitOptions)
+                await nav.planTransit(to: p, bike: kind == .bike)
+                render()
+            }
+        }
+    }
+
+    /// The running route on the lens (Apps → Route → nav).
+    private func showNav() {
+        stack = [.welcome, .apps, .route, .nav]
+        refresh()
+    }
+
+    private func navAction(_ action: String) {
+        let nav = glasses.nav
+        switch action {
+        case "down": nav.stepIndex = min(nav.stepIndex + 1, max(0, nav.steps.count - 1)); render()
+        case "up": nav.stepIndex = max(0, nav.stepIndex - 1); render()
+        case "back": stack = [.welcome, .apps, .route]; refresh()   // it keeps running: Route → CONTINUE
+        case "hold":
+            menu = Menu(title: "ROUTE", items: [
+                ListItem(label: "End route") { [unowned self] in nav.stop(); stack = [.welcome, .apps, .route] },
+                ListItem(label: "Keep going") {},
+            ], sel: 0)
+            refresh()
+        default: break
+        }
+    }
+
+    func todosChanged() {
+        guard active, screen == .todo else { return }
+        render()
+    }
+
+    func navChanged() {
+        guard active else { return }
+        switch screen {
+        case .route, .routeResults, .routeMode, .transitOptions, .nav: render()
+        default: break
+        }
+    }
+
+    private var mapCache: (key: String, png: String)?
+
+    /// NAV layout:  head "→ DESTINATION   clock" · left: the step, how far, then · right: minimap + totals.
+    private func navElements(clock: String) -> [LensElement] {
+        let nav = glasses.nav
+        let w = 344
+        let head = Glyph.spread("→ " + Glyph.fit((nav.destination?.name ?? "ROUTE").uppercased(), 400), clock, Self.fullWrapW)
+        var lines: [String] = []
+        if nav.arrived {
+            lines = ["YOU HAVE ARRIVED", "", Glyph.fit(nav.destination?.name ?? "", w), "", "HOLD: END ROUTE"]
+        } else if nav.stepIndex < nav.steps.count {
+            lines += Glyph.wrap(nav.steps[nav.stepIndex].text, maxW: w).prefix(4)
+            if let d = nav.distanceToStep { lines.append("IN " + Self.meters(d)) }
+            if nav.stepIndex + 1 < nav.steps.count {
+                lines.append("")
+                lines += Glyph.wrap("THEN: " + nav.steps[nav.stepIndex + 1].text, maxW: w).prefix(2)
+            }
+        } else {
+            lines = [nav.error ?? "No route."]
+        }
+        let tf = DateFormatter()
+        tf.dateFormat = "HH:mm"
+        let info = [
+            "STEP \(min(nav.stepIndex + 1, nav.steps.count))/\(nav.steps.count)",
+            nav.distanceLeft.map { Self.meters($0) + " LEFT" } ?? "",
+            nav.arrival.map { "ARRIVE " + tf.string(from: $0) } ?? "",
+            "HOLD: END",
+        ].filter { !$0.isEmpty }
+        let key = nav.minimapKey()
+        if mapCache?.key != key { mapCache = (key, nav.minimap(w: 200, h: 100)) }
+        return [
+            .text("head", 0, 0, 576, 40, head),
+            .text("text", 0, 44, 360, 244, lines.isEmpty ? " " : lines.joined(separator: "\n")),
+            .image("map", 368, 48, 200, 100, key: key, png: mapCache?.png ?? ""),
+            .text("info", 364, 156, 212, 132, info.joined(separator: "\n")),
+        ]
+    }
+
+    private static func meters(_ d: Double) -> String {
+        d < 1000 ? "\(max(10, Int(d / 10) * 10)) M" : String(format: "%.1f KM", d / 1000)
     }
 
     private func push(_ s: Screen) { stack.append(s); refresh() }
@@ -318,6 +443,8 @@ final class Lens {
             return [
                 ListItem(label: "Documents") { [unowned self] in push(.docs) },
                 ListItem(label: "ChatGPT") { [unowned self] in push(.chats) },
+                ListItem(label: "To-do") { [unowned self] in push(.todo) },
+                ListItem(label: "Route") { [unowned self] in push(.route) },
                 ListItem(label: "PC") { [unowned self] in push(.pcs) },
                 ListItem(label: "Settings") { [unowned self] in push(.settings) },
             ]
@@ -342,6 +469,65 @@ final class Lens {
                 },
                 ListItem(label: "Glasses info") { [unowned self] in push(.glassesInfo) },
             ]
+        case .todo:
+            let todos = glasses.todos
+            var out = [ListItem(label: "+ ADD") { [unowned self] in startTargetCompose(.glasses, title: "TO-DO", todo: true) }]
+            out += todos.sorted.map { t in
+                ListItem(label: (t.done ? "[x] " : "[  ] ") + t.text) { [unowned self] in todos.toggle(t.id); render() }
+            }
+            if todos.items.contains(where: \.done) {
+                out.append(ListItem(label: "CLEAR DONE") { [unowned self] in todos.clearDone(); sel[Screen.todo.key] = 0; render() })
+            }
+            if todos.items.isEmpty { out.append(ListItem(label: "(nothing to do · hold: add by voice)") {}) }
+            return out
+        case .route:
+            let nav = glasses.nav
+            var out: [ListItem] = []
+            if nav.running {
+                out.append(ListItem(label: "▶ CONTINUE: " + (nav.destination?.name ?? "")) { [unowned self] in push(.nav) })
+            }
+            out.append(ListItem(label: "+ NEW ROUTE") { [unowned self] in startTargetCompose(.glasses, title: "WHERE TO?", route: true) })
+            out += nav.recent.map { p in
+                ListItem(label: p.name + (p.address.isEmpty || p.address == p.name ? "" : " · " + p.address)) { [unowned self] in
+                    nav.destination = p
+                    nav.error = nil
+                    push(.routeMode)
+                }
+            }
+            return out
+        case .routeResults:
+            let nav = glasses.nav
+            if nav.busy { return [ListItem(label: "Searching \"\(nav.query)\"...") {}] }
+            if let e = nav.error, nav.results.isEmpty { return [ListItem(label: "(" + e + ")") {}] }
+            return nav.results.map { p in
+                ListItem(label: p.name + (p.address.isEmpty || p.address == p.name ? "" : " · " + p.address)) { [unowned self] in
+                    nav.destination = p
+                    nav.error = nil
+                    push(.routeMode)
+                }
+            }
+        case .routeMode:
+            let nav = glasses.nav
+            guard let p = nav.destination else { return [] }
+            var out: [ListItem] = []
+            if nav.busy { return [ListItem(label: "Planning the route...") {}] }
+            if let e = nav.error { out.append(ListItem(label: "(" + e + ")") {}) }
+            out.append(ListItem(label: "WALK") { [unowned self] in startRoute(.walk, to: p) })
+            out.append(ListItem(label: "BKK: METRO · TRAM · BUS") { [unowned self] in startRoute(.transit, to: p) })
+            out.append(ListItem(label: "BIKE") { [unowned self] in startRoute(.bike, to: p) })
+            out.append(ListItem(label: "CAR") { [unowned self] in startRoute(.drive, to: p) })
+            return out
+        case .transitOptions:
+            let nav = glasses.nav
+            if nav.busy { return [ListItem(label: "Asking BKK...") {}] }
+            if let e = nav.error, nav.options.isEmpty { return [ListItem(label: "(" + e + ")") {}] }
+            return nav.options.map { o in
+                ListItem(label: o.summary) { [unowned self] in
+                    guard let p = nav.destination else { return }
+                    nav.startTransit(o, to: p)
+                    showNav()
+                }
+            }
         case .docs:
             if library.docs.isEmpty { return [ListItem(label: "(add .pdf .txt .md files in the GhostProject app)") {}] }
             return library.docs.map { d in ListItem(label: d.name) { [unowned self] in push(.reader(d.id)) } }
@@ -852,6 +1038,12 @@ final class Lens {
             out.append("Open document: " + (library.doc(id)?.name ?? "") + "; markers: " + t.jumps.map(\.label).joined(separator: " | "))
         }
         out.append("ChatGPT chats: " + library.convos.prefix(20).map(\.title).joined(separator: " | "))
+        let todos = glasses.todos.sorted
+        out.append("To-do list: " + (todos.isEmpty ? "(empty)" : todos.map { ($0.done ? "[done] " : "") + $0.text }.joined(separator: " | ")))
+        let nav = glasses.nav
+        if nav.running, let d = nav.destination {
+            out.append("Route running to \(d.name); step: " + (nav.steps[safe: nav.stepIndex]?.text ?? ""))
+        }
         let pcs = glasses.computers
         bossSessions = []
         for c in pcs.list {
@@ -897,6 +1089,8 @@ final class Lens {
             case "pc": stack = [.welcome, .apps, .pcs]
             case "settings": stack = [.welcome, .apps, .settings]
             case "glasses_info": stack = [.welcome, .apps, .settings, .glassesInfo]
+            case "todo": stack = [.welcome, .apps, .todo]
+            case "route": stack = [.welcome, .apps, .route]
             default: stack = [.welcome]
             }
         case let .openDocument(n):
@@ -914,6 +1108,32 @@ final class Lens {
             if let t = currentText(), let j = find(t.jumps, { $0.label }, m) {
                 t.top = scrollMode ? j.line : t.pages[Paging.pageOf(t.pages, line: j.line)]
                 moved(t)
+            }
+        case let .addTodo(t):
+            glasses.todos.add(t)
+            stack = [.welcome, .apps, .todo]
+        case let .completeTodo(t):
+            glasses.todos.complete(matching: t)
+            stack = [.welcome, .apps, .todo]
+        case let .startRoute(dest, how):
+            stack = [.welcome, .apps, .route, .routeResults]
+            let nav = glasses.nav
+            Task {
+                await nav.search(dest)
+                guard let p = nav.results.first else { refresh(); return }
+                nav.destination = p
+                stack = [.welcome, .apps, .route, .routeMode]
+                let kind: RouteKind = how == "transit" ? .transit : how == "bike" ? .bike : how == "drive" ? .drive : .walk
+                if kind == .transit || kind == .bike {
+                    stack.append(.transitOptions)
+                    refresh()
+                    await nav.planTransit(to: p, bike: kind == .bike)
+                    if let o = nav.options.first { nav.startTransit(o, to: p); showNav() } else { refresh() }
+                } else {
+                    refresh()
+                    await nav.startApple(to: p, drive: kind == .drive)
+                    if nav.running { showNav() } else { refresh() }
+                }
             }
         case let .setSetting(name, value):
             let v = value.lowercased()
@@ -1043,10 +1263,10 @@ final class Lens {
             glasses.startListening()
         case "release":
             glasses.stopListening()
-            if c.boss {
+            if c.boss || c.todo || c.route {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 1_200_000_000)   // let the final words arrive
-                    guard let self, let now = self.glasses.compose, now.boss, !now.listening else { return }
+                    guard let self, let now = self.glasses.compose, now.boss || now.todo || now.route, !now.listening else { return }
                     self.sendCompose()
                 }
             }
@@ -1067,6 +1287,18 @@ final class Lens {
         guard !text.isEmpty else { return }
         glasses.cancelCompose()
         if c.boss { askBoss(text); return }
+        if c.todo {
+            glasses.todos.add(text)
+            render()
+            return
+        }
+        if c.route {
+            sel[Screen.routeResults.key] = 0
+            if screen != .routeResults { stack.append(.routeResults) }
+            refresh()
+            Task { await glasses.nav.search(text) }
+            return
+        }
         if c.chat != nil || c.newChat {   // a plain ChatGPT message (no Ghost tools)
             library.send(text, photos: [], in: c.chat)
             return
@@ -1277,6 +1509,7 @@ final class Lens {
         case .picture: return pictureElements(clock: clock)
         case .reading: return readingElements(clock: clock)
         case .off: return [.text("text", 0, 0, 576, 288, " ")]
+        case .nav: return navElements(clock: clock)
         }
     }
 
