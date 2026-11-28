@@ -246,7 +246,8 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                 var list = routes.prefix(3).map { candidate([$0], mode: mode, to: p, title: $0.name.isEmpty ? "" : "via " + $0.name) }
                 // Apple often gives only one (walking especially): make alternatives through a point left / right of
                 // the middle of the trip; keep the ones that are really different and not much longer.
-                if list.count < 3, best.polyline.pointCount > 1 {
+                // WALK only: for a car, a forced point beside the road made detours off the motorway and turn-backs.
+                if list.count < 3, !drive, best.polyline.pointCount > 1 {
                     let a = best.polyline.points()[0].coordinate
                     let mid = CLLocationCoordinate2D(latitude: (a.latitude + p.lat) / 2, longitude: (a.longitude + p.lon) / 2)
                     let off = min(3000, max(250, best.distance * 0.18))

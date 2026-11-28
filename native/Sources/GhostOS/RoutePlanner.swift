@@ -21,6 +21,9 @@ struct RouteTab: View {
     @FocusState private var typing: Bool
 
     private var pinsAllowed: Bool { mode == .walk || mode == .drive }
+    private var modeName: String {
+        switch mode { case .walk: "WALKING"; case .drive: "CAR"; case .bike: "BIKE"; case .transit: "BKK" }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -88,6 +91,7 @@ struct RouteTab: View {
                     .padding(4)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .onChange(of: mode) {
+                        UserDefaults.standard.set(mode.rawValue, forKey: "routeMode")   // remembered for next time
                         if !pinsAllowed { vias = [] }
                         replan()
                     }
@@ -97,7 +101,10 @@ struct RouteTab: View {
             .padding(.top, 4)
         }
         .safeAreaInset(edge: .bottom) { if place != nil { card } }
-        .onAppear { nav.startLocation() }
+        .onAppear {
+            nav.startLocation()
+            if let m = UserDefaults.standard.string(forKey: "routeMode").flatMap(Navigator.Mode.init(rawValue:)) { mode = m }
+        }
     }
 
     @ViewBuilder private var results: some View {
@@ -128,7 +135,14 @@ struct RouteTab: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let p = place { Text(p.name).font(.headline).lineLimit(1) }
+            if let p = place {
+                HStack {
+                    Text(p.name).font(.headline).lineLimit(1)
+                    Spacer()
+                    Text(modeName).font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.2), in: Capsule())
+                }
+            }
             if planning { ProgressView() }
             if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.red) }
             ForEach(Array(candidates.enumerated()), id: \.element.id) { i, c in

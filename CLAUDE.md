@@ -604,3 +604,11 @@ kumi.systems timed out. A whole-route query (60 points, ~10 km) likely exceeded 
 - Streets now load in ~2 km pieces along the route, nearest first, mail.ru first, then overpass-api.de and kumi.
   Each piece is logged ("streets: piece i/n host N ways, s" or the error); a failed piece retries after 1 min.
 - Brighter/thicker street lines (4-bit lens: 0.38 grey at 1 px vanished); the route has a black edge on top.
+
+### 0.27.4 (2026-11-28)
+Taki: car routes "don't use autópálya" and go against one-way streets. Apple's .automobile routing respects both, so
+the causes were ours: (1) the 0.27.1 "(extra)" detours forced the car through a point 18% of the trip sideways
+(off the motorway, U-turns at that point); (2) the planner always opened on WALK (walking ignores one-ways, no motorway).
+- Extra detour alternatives now WALK only; car shows only Apple's own alternatives.
+- The planner remembers the last mode (UserDefaults "routeMode") and shows a WALKING / CAR / BIKE / BKK badge.
+- Via pins still force the route through the pin (a car may turn back there).
