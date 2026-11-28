@@ -541,3 +541,15 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 - Phone tabs now: Remote, Documents, ChatGPT, To-do, Settings (Glasses tab moved into Settings → "Glasses, lens & log").
 - NOT yet verified: the BKK answer format (parsed from the official OpenAPI spec, not a live call), GPS step
   advancing outdoors, minimap readability on the lens.
+
+## NEXT (Taki, 2026-11-28 evening, before leaving)
+1. Route + auto display off: Taki said "make auto display off in the route app". UNCLEAR which way: (a) the lens should
+   NEVER go blank during a route (like documents), or (b) auto display off should work there too (it already does:
+   only documents are exempt). ASK him first; my guess is (a) for a running route (nav screen).
+2. Choose the road: CAR / WALK → MKDirections.requestsAlternateRoutes = true → a list before starting, e.g.
+   "18 MIN · 7.2 KM · via Andrássy út" (route.name = main road), then start the chosen one. BKK already lists up to 4
+   trips; BIKE (BKK BICYCLE) could ask numItineraries 3 too.
+3. Offered, not yet answered: automatic rerouting (> ~50 m off the route → plan again) + live arrival time.
+4. Waiting on Taki's tests of 0.26.0: BKK trip (real key), GPS steps outside, minimap readability, car route.
+5. Later: Google Routes API as an option (needs his Google Cloud key with billing), TradingBuddy phone app idea,
+   camera control. Install expires ~7 days after the last `xtool dev` (SideStore parked).
