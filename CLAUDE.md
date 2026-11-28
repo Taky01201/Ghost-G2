@@ -560,3 +560,6 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   long_press_release) wakes it, and every event while asleep is logged ("lens: asleep, got X → waking").
   If it still fails: read the phone log (Settings → Glasses, lens & log). Nothing logged = the glasses send no touch
   events to a blank page (then: keep one invisible character on the off page, or don't reset the page at all).
+- 0.26.2: CAUSE FOUND (Taki's log): the separate empty "off" page made the G2 close Ghost's page (`system_exit`),
+  then touches went to the glasses' system. Now display off = the SAME page, text boxes emptied (border 0), pictures
+  black (Lens.blanked), text updates only, no page reset. Touch → wakes. (Layout .off is no longer used.)

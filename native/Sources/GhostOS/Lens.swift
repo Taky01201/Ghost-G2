@@ -113,7 +113,6 @@ final class Lens {
     }
 
     private func layoutFor(_ s: Screen) -> Layout {
-        if asleep { return .off }
         // writing (keyboard / voice) for anything but the Ghost pop-up uses the full text screen
         if let c = glasses.compose, !c.boss { return .full }
         return switch s {
@@ -253,7 +252,7 @@ final class Lens {
             if asleep {   // a touch on a blank lens only wakes it
                 asleep = false
                 glasses.note("lens: display on")
-                refresh()
+                render()
                 return
             }
         }
@@ -395,6 +394,14 @@ final class Lens {
     private var mapCache: (key: String, png: String)?
 
     /// NAV layout:  head "→ DESTINATION   clock" · left: the step, how far, then · right: minimap + totals.
+    /// An element as it looks with the display off: no text, no border, a black picture (same box, same id).
+    private static func blanked(_ e: LensElement) -> LensElement {
+        switch e.kind {
+        case .image: return .image(e.id, e.x, e.y, e.w, e.h, key: "off\(e.w)x\(e.h)", png: LensArt.blank(w: e.w, h: e.h))
+        default: return e.withText(" ").withBorder(0, radius: 0)
+        }
+    }
+
     private func navElements(clock: String) -> [LensElement] {
         let nav = glasses.nav
         let w = 344
@@ -1424,7 +1431,7 @@ final class Lens {
         if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
             glasses.note("lens: display off after \(off) s")
-            refresh()
+            render()
             return
         }
         if asleep { return }
@@ -1494,6 +1501,9 @@ final class Lens {
     }
 
     private func elements() -> [LensElement] {
+        // Display off (0.26.2): the SAME page with empty boxes and black pictures. A separate empty page made the G2
+        // close Ghost's page (system_exit), and then touches went to the glasses' system: only the phone could wake it.
+        if asleep { return baseElements().map(Self.blanked) }
         let base = baseElements()
         guard !overlayOff, bossPanel != nil || glasses.compose?.boss == true else { return base }
         let clock = Self.clock()
