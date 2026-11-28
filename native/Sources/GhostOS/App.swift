@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.27.2"
+let ghostVersion = "0.27.3"
 
 @main
 struct GhostOSApp: App {
@@ -92,6 +92,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         calendar.onChange = { [weak self] in self?.lens.computersChanged() }
         todos.onChange = { [weak self] in self?.lens.todosChanged() }
         nav.onChange = { [weak self] in self?.lens.navChanged() }
+        nav.log = { [weak self] in self?.note($0) }
         calendar.requestAccess()
         PhoneNotify.ask()
         speech.onText = { [weak self] t in

@@ -596,3 +596,11 @@ Taki: "is this displaying the actual roads apple maps would display? I can't zoo
 - Phone Route map: the LongPress+Drag(minDistance 0) simultaneousGesture blocked pinch zoom → removed. Via pins now:
   "+ Via" button in the card, then ONE tap on the map (onTapGesture + MapReader). Pins still removed by tapping them.
 - Ghost-made alternatives (offset-point detours, 0.27.1) are labelled "(extra)" so Taki can tell them from Apple's own.
+
+### 0.27.3 (2026-11-28)
+Taki: lens minimap shows only the route line, no streets. Log had NO street lines (the loader was silent).
+Tested from the PC: overpass-api.de → 502 at once; maps.mail.ru → 200 in 13 s (short stretch); private.coffee and
+kumi.systems timed out. A whole-route query (60 points, ~10 km) likely exceeded the 75 s timeout.
+- Streets now load in ~2 km pieces along the route, nearest first, mail.ru first, then overpass-api.de and kumi.
+  Each piece is logged ("streets: piece i/n host N ways, s" or the error); a failed piece retries after 1 min.
+- Brighter/thicker street lines (4-bit lens: 0.38 grey at 1 px vanished); the route has a black edge on top.

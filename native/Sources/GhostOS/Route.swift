@@ -61,6 +61,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
     enum Mode: String { case walk, transit, bike, drive }
 
     var onChange: () -> Void = {}
+    var log: (String) -> Void = { _ in }
     private let manager = CLLocationManager()
     @Published private(set) var location: CLLocation?
 
@@ -569,6 +570,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         mapAt = nil
         routeSerial += 1
         streets = []
+        streetsDone = []
         streetsTried = .distantPast
         startLocation()
         ensureStreets()
@@ -593,52 +595,83 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var streetsRoute = -1
     private var streetsLoading = false
     private var streetsTried = Date.distantPast
+    private var streetsDone = Set<Int>()   // pieces of the current route already downloaded
 
-    /// The streets along the WHOLE route, downloaded once when it starts (the servers take ~20-30 s per request, so
-    /// asking as you move would be too slow). Retried after a minute if it failed. Until then: the route line only.
+    /// The streets along the whole route, downloaded when it starts, in pieces of ~2 km (nearest first, so the map
+    /// near you fills in after ~10 s instead of one huge request that can time out). Each piece tries the servers in
+    /// turn; a failed piece is retried after a minute. Everything is written to the log.
     private func ensureStreets() {
         guard running, !streetsLoading, streetsRoute != routeSerial, path.count > 1,
               Date().timeIntervalSince(streetsTried) > 60 else { return }
         streetsLoading = true
         streetsTried = Date()
         let serial = routeSerial
-        let every = max(1, path.count / 60)
-        var pts = stride(from: 0, to: path.count, by: every).map { path[$0] }
-        if let last = path.last { pts.append(last) }
-        let line = pts.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ",")
+        var pieces: [[CLLocationCoordinate2D]] = [[path[0]]]
+        var run = 0.0
+        for i in 1..<path.count {
+            run += CLLocation(latitude: path[i - 1].latitude, longitude: path[i - 1].longitude)
+                .distance(from: CLLocation(latitude: path[i].latitude, longitude: path[i].longitude))
+            pieces[pieces.count - 1].append(path[i])
+            if run > 2000, i < path.count - 1 { pieces.append([path[i]]); run = 0 }
+        }
+        let todo = pieces.indices.filter { !streetsDone.contains($0) }
         let foot = mode != .drive
         let types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link"
-            + (foot ? "|pedestrian|footway|cycleway|path" : "")
-        let q = "[out:json][timeout:60];way(around:\(foot ? 300 : 250),\(line))[\"highway\"~\"^(\(types))$\"];out tags geom;"
+            + (foot ? "|pedestrian|footway|cycleway|path|steps" : "")
         Task {
             defer { streetsLoading = false }
-            for server in ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"] {
-                var req = URLRequest(url: URL(string: server)!, timeoutInterval: 75)
-                req.httpMethod = "POST"
-                req.setValue("GhostProject (personal smart-glasses navigation)", forHTTPHeaderField: "User-Agent")
-                req.httpBody = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")).data(using: .utf8)
-                guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
-                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let els = root["elements"] as? [[String: Any]] else { continue }
-                guard serial == routeSerial else { return }   // another route started meanwhile
-                streets = els.compactMap { e in
-                    let hw = (e["tags"] as? [String: Any])?["highway"] as? String ?? ""
-                    let pts = (e["geometry"] as? [[String: Any]] ?? []).map { CLLocationCoordinate2D(latitude: Self.num($0["lat"]), longitude: Self.num($0["lon"])) }
-                    guard pts.count > 1 else { return nil }
-                    let rank: Int
-                    switch hw {
-                    case "motorway", "trunk", "primary", "motorway_link", "trunk_link", "primary_link": rank = 3
-                    case "secondary", "tertiary", "secondary_link": rank = 2
-                    case "residential", "unclassified", "living_street", "pedestrian": rank = 1
-                    default: rank = 0
+            for idx in todo {
+                let piece = pieces[idx]
+                let every = max(1, piece.count / 25)
+                var pts = stride(from: 0, to: piece.count, by: every).map { piece[$0] }
+                if let last = piece.last { pts.append(last) }
+                let line = pts.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ",")
+                let q = "[out:json][timeout:50];way(around:\(foot ? 300 : 350),\(line))[\"highway\"~\"^(\(types))$\"];out tags geom;"
+                var got = false
+                for server in ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass-api.de/api/interpreter",
+                               "https://overpass.kumi.systems/api/interpreter"] {
+                    let t0 = Date()
+                    var req = URLRequest(url: URL(string: server)!, timeoutInterval: 60)
+                    req.httpMethod = "POST"
+                    req.setValue("GhostProject (personal smart-glasses navigation)", forHTTPHeaderField: "User-Agent")
+                    req.httpBody = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")).data(using: .utf8)
+                    let host = URL(string: server)?.host ?? server
+                    do {
+                        let (data, resp) = try await URLSession.shared.data(for: req)
+                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                        guard code == 200, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              let els = root["elements"] as? [[String: Any]] else {
+                            log("streets: piece \(idx + 1)/\(pieces.count) \(host) HTTP \(code), \(data.count) B, \(Int(Date().timeIntervalSince(t0))) s")
+                            continue
+                        }
+                        guard serial == routeSerial else { return }   // another route started meanwhile
+                        let new: [Street] = els.compactMap { e in
+                            let hw = (e["tags"] as? [String: Any])?["highway"] as? String ?? ""
+                            let pts = (e["geometry"] as? [[String: Any]] ?? []).map { CLLocationCoordinate2D(latitude: Self.num($0["lat"]), longitude: Self.num($0["lon"])) }
+                            guard pts.count > 1 else { return nil }
+                            let rank: Int
+                            switch hw {
+                            case "motorway", "trunk", "primary", "motorway_link", "trunk_link", "primary_link": rank = 3
+                            case "secondary", "tertiary", "secondary_link": rank = 2
+                            case "residential", "unclassified", "living_street", "pedestrian": rank = 1
+                            default: rank = 0
+                            }
+                            return Street(pts: pts, rank: rank)
+                        }
+                        streets += new
+                        streetsDone.insert(idx)
+                        log("streets: piece \(idx + 1)/\(pieces.count) \(host) \(new.count) ways, \(Int(Date().timeIntervalSince(t0))) s")
+                        mapAt = nil   // redraw with the streets
+                        onChange()
+                        got = true
+                        break
+                    } catch {
+                        log("streets: piece \(idx + 1)/\(pieces.count) \(host) failed after \(Int(Date().timeIntervalSince(t0))) s: \(error.localizedDescription)")
                     }
-                    return Street(pts: pts, rank: rank)
                 }
-                streetsRoute = serial
-                mapAt = nil   // redraw with the streets
-                onChange()
-                return
+                if !got { log("streets: piece \(idx + 1) failed on every server, retry in 1 min"); return }
             }
+            if serial == routeSerial { streetsRoute = serial }
         }
     }
 
@@ -689,12 +722,15 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             for s in streets.sorted(by: { $0.rank < $1.rank }) {
-                UIColor(white: s.rank >= 2 ? 0.55 : 0.38, alpha: 1).setStroke()
-                ctx.setLineWidth([1, 1.5, 2.5, 3.5][s.rank])
+                UIColor(white: [0.45, 0.6, 0.7, 0.75][s.rank], alpha: 1).setStroke()   // 4-bit lens: thin dim lines vanished
+                ctx.setLineWidth([2, 3, 4, 5][s.rank])
                 line(s.pts, ctx)
             }
+            UIColor.black.setStroke()   // dark edge so the route stands out over the streets
+            ctx.setLineWidth(10)
+            line(Array(path), ctx)
             UIColor.white.setStroke()
-            ctx.setLineWidth(5)
+            ctx.setLineWidth(6)
             line(Array(path), ctx)
             if stepIndex < steps.count {
                 let p = pt(steps[stepIndex].location.coordinate)
