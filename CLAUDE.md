@@ -563,3 +563,6 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
 - 0.26.2: CAUSE FOUND (Taki's log): the separate empty "off" page made the G2 close Ghost's page (`system_exit`),
   then touches went to the glasses' system. Now display off = the SAME page, text boxes emptied (border 0), pictures
   black (Lens.blanked), text updates only, no page reset. Touch → wakes. (Layout .off is no longer used.)
+- 0.26.3: after a wake the off-timer counts from ~5 s later (pictures redraw) and the lens stays on >= 15 s.
+  OPEN: the home frame border stays visible when off (a restyle rebuild doesn't erase pixels; only a page close does).
+  Options asked: (A) drop the frame border on home screens, (B) off = page close + a new page with one tiny dot (risk: system_exit again).

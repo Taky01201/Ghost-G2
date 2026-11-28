@@ -252,6 +252,8 @@ final class Lens {
             if asleep {   // a touch on a blank lens only wakes it
                 asleep = false
                 glasses.note("lens: display on")
+                // the clock / weather pictures take a few seconds to come back: count from then, and stay on >= 15 s
+                lastTouch = Date().addingTimeInterval(max(5, 15 - Double(glasses.displayOff)))
                 render()
                 return
             }
