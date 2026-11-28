@@ -587,3 +587,6 @@ Hold ANYWHERE outside a Claude conversation → speak → the "boss" AI answers 
   start, ~20-30 s, 2 servers, retry after 60 s; only the route line is sent), streets grey by rank, route white 5 px,
   next point ring, you = arrow at 68% height; walk 2.5 m/px, car 5 m/px; new picture max every 4 s.
 - NOT verified on hardware: arrow/minimap look on the lens, picture speed, GPS course, BKK answer parsing.
+- 0.27.1: Start on glasses wakes the lens (it was asleep on Welcome). Auto display off ONLY on Welcome (Taki: in any
+  app it stays on). Walk/car: if Apple gives < 3 routes, Ghost adds alternatives via a point left/right of the
+  middle (18% of the distance, 250 m - 3 km), dropped if within 4% of another or > 1.4x the best time.

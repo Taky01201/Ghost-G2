@@ -398,7 +398,11 @@ final class Lens {
     private var turnCache: (key: String, png: String)?
 
     /// The phone's Route tab started a route: show it.
-    func openNav() { showNav() }
+    func openNav() {
+        asleep = false          // the lens may be asleep on Welcome while you plan on the phone
+        lastTouch = Date()
+        showNav()
+    }
 
     /// NAV layout (Taki, 2026-11-28): top left EMPTY (to see the road) · top right the rotating street map (200x160)
     /// with km left / arrival / clock under it · bottom left the turn arrow (96x96) + the distance and street next to it.
@@ -1417,13 +1421,8 @@ final class Lens {
         guard active else { return }
         refreshWeather()
         let off = glasses.displayOff
-        // documents and the Route app stay on (Taki: "I wanna keep it on")
-        let reading: Bool = {
-            switch screen {
-            case .reader, .route, .routeResults, .routeMode, .transitOptions, .nav: return true
-            default: return false
-            }
-        }()
+        // only the Welcome screen goes to sleep; inside any app the lens stays on (Taki, 2026-11-28)
+        let reading = screen != .welcome || menu != nil || bossPanel != nil
         if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
             glasses.note("lens: sleep mode after \(off) s")

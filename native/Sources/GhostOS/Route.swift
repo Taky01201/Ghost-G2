@@ -241,8 +241,27 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         do {
             if via.isEmpty {
                 let routes = try await request(.forCurrentLocation(), p.coordinate, alternates: true)
-                if routes.isEmpty { throw GhostError("No route found.") }
-                return routes.prefix(3).map { candidate([$0], mode: mode, to: p, title: $0.name.isEmpty ? "" : "via " + $0.name) }
+                guard let best = routes.first else { throw GhostError("No route found.") }
+                var list = routes.prefix(3).map { candidate([$0], mode: mode, to: p, title: $0.name.isEmpty ? "" : "via " + $0.name) }
+                // Apple often gives only one (walking especially): make alternatives through a point left / right of
+                // the middle of the trip; keep the ones that are really different and not much longer.
+                if list.count < 3, best.polyline.pointCount > 1 {
+                    let a = best.polyline.points()[0].coordinate
+                    let mid = CLLocationCoordinate2D(latitude: (a.latitude + p.lat) / 2, longitude: (a.longitude + p.lon) / 2)
+                    let off = min(3000, max(250, best.distance * 0.18))
+                    let dir = Self.bearing(a, p.coordinate)
+                    for side in [-90.0, 90.0] where list.count < 3 {
+                        let v = Self.offset(mid, bearing: dir + side, metres: off)
+                        guard let r1 = try? await request(.forCurrentLocation(), v, alternates: false).first,
+                              let r2 = try? await request(MKMapItem(placemark: MKPlacemark(coordinate: v)), p.coordinate, alternates: false).first
+                        else { continue }
+                        let name = !r1.name.isEmpty ? r1.name : r2.name
+                        let c = candidate([r1, r2], mode: mode, to: p, title: name.isEmpty ? "other way" : "via " + name)
+                        let similar = list.contains { abs($0.meters - c.meters) < $0.meters * 0.04 && abs($0.seconds - c.seconds) < $0.seconds * 0.04 }
+                        if !similar, c.seconds < best.expectedTravelTime * 1.4 { list.append(c) }
+                    }
+                }
+                return list
             }
             var parts: [MKRoute] = []
             var from = MKMapItem.forCurrentLocation()
@@ -292,6 +311,13 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             if let r = s.range(of: key, options: .backwards) { return String(s[r.upperBound...]) }
         }
         return s
+    }
+
+    /// The point `metres` away from `c` in direction `bearing` (degrees from north).
+    private static func offset(_ c: CLLocationCoordinate2D, bearing: Double, metres: Double) -> CLLocationCoordinate2D {
+        let b = bearing * .pi / 180
+        return CLLocationCoordinate2D(latitude: c.latitude + metres * cos(b) / 110_540,
+                                      longitude: c.longitude + metres * sin(b) / (111_320 * cos(c.latitude * .pi / 180)))
     }
 
     private static func bearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
