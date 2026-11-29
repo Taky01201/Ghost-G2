@@ -629,3 +629,14 @@ route froze the turn and nothing recalculated.
   every 20 s. Lens shows "NEW ROUTE..." meanwhile. Not for BKK trips. Via pins are dropped on a new route.
   Streets already downloaded are kept (OSM way ids deduped). Logged as "route: off the route / new route".
 - SETUP.md (repo root): how to set up another Windows PC (Ghost PC, optional iPhone build, updating with git pull).
+
+### 0.28.2 + Ghost PC 0.8.0 (2026-11-29)
+- Ghost PC self-update (Updater.cs, Taki: "if I update on PC, will the laptop get it?"): 20 s after start + every 6 h +
+  "Check for updates now": git fetch (GIT_TERMINAL_PROMPT=0); new commits, clean tree, no local commits → pull --ff-only;
+  pc/GhostPC changed → %APPDATA%\GhostPC\update.cmd waits for the PID to exit, dotnet build -c Release, starts the exe.
+  Only when the exe runs from <repo>\pc\GhostPC\bin. Log %APPDATA%\GhostPC\update.log. The dev laptop usually shows
+  "files edited on this PC" while Claude works (by design).
+- Ring battery on Welcome (Taki): fork tag ghost.11 adds `sdk.ring` (controllerConnected + controllerBatteryLevel from
+  the SDK's R1 controller). GlassesInfo.ringConnected/ringBattery; Welcome row 3 = "PHONE 80%   RING 60%" when connected.
+  NOT verified: whether the SDK connects the R1 for Ghost (it connects when the glasses report controllerMacAddress).
+- Repo: github.com/Taky01201/Ghost-G2 (PRIVATE).

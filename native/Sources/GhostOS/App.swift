@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.28.1"
+let ghostVersion = "0.28.2"
 
 @main
 struct GhostOSApp: App {
@@ -299,7 +299,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             connectFinished()
             info = GlassesInfo(
                 connected: true, ready: ready, battery: battery.level, charging: battery.charging,
-                name: device.bluetoothName, firmware: firmware.version ?? device.firmwareVersion
+                name: device.bluetoothName, firmware: firmware.version ?? device.firmwareVersion,
+                ringConnected: sdk.ring.connected, ringBattery: sdk.ring.battery
             )
             status = "Connected" + (battery.level.map { ", battery \($0)%" } ?? "") + (ready ? "" : " (starting...)")
             if ready && !wasReady {
@@ -361,4 +362,6 @@ struct GlassesInfo: Equatable {
     var charging = false
     var name: String?
     var firmware: String?
+    var ringConnected = false   // R1 ring (fork ghost.11: sdk.ring)
+    var ringBattery: Int?
 }

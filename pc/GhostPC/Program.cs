@@ -36,6 +36,7 @@ sealed class MainForm : Form
     readonly CheckBox autostart = new() { Text = "Start with Windows", AutoSize = true };
     readonly PictureBox lens = new() { Width = 576, Height = 288, BackColor = Color.Black, Margin = new Padding(0, 8, 0, 0) };
     readonly Label lensInfo = new() { AutoSize = true, ForeColor = Color.Gray };
+    readonly Label update = new() { AutoSize = true, ForeColor = Color.Gray, MaximumSize = new Size(420, 0), Margin = new Padding(0, 12, 0, 0) };
     DateTime lensShown;
     readonly NotifyIcon tray = new() { Icon = AppIcon, Text = "GhostProject", Visible = true };
     static readonly Icon AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
@@ -81,6 +82,10 @@ sealed class MainForm : Form
             Refresh();
         };
         panel.Controls.Add(forget);
+        panel.Controls.Add(update);   // self-update from GitHub (Updater.cs)
+        var check = new Button { Text = "Check for updates now", AutoSize = true };
+        check.Click += (_, _) => Updater.CheckNow();
+        panel.Controls.Add(check);
         panel.Controls.Add(error);
         Controls.Add(panel);
 
@@ -94,6 +99,7 @@ sealed class MainForm : Form
         timer.Tick += (_, _) => Refresh();
         timer.Start();
         Refresh();
+        Updater.Start(() => BeginInvoke(() => { quitting = true; Close(); }));
     }
 
     void SaveName()
@@ -148,6 +154,7 @@ sealed class MainForm : Form
                 d.Name + ": " + (state.LastSeen.TryGetValue(d.Name, out var t) && now - t < TimeSpan.FromSeconds(10)
                     ? "CONNECTED"
                     : "paired, not connected")));
+        update.Text = Updater.Status;
         error.Text = state.ServerError != null ? "Server problem: " + state.ServerError : "";
     }
 
