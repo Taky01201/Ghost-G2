@@ -1,30 +1,8 @@
-// The Ghost OS phone app: Glasses (connection), Documents (files for the reader), ChatGPT (chat with the keyboard,
-// photos from the camera or the library), Settings (OpenAI key + model).
+// The phone app's screens: Documents, ChatGPT, To-do (the frame, Home, System and per-app settings: Shell.swift;
+// the look: Theme.swift).
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
-
-struct ContentView: View {
-    @EnvironmentObject var glasses: Glasses
-
-    var body: some View {
-        TabView {
-            RouteTab(nav: glasses.nav).tabItem { Label("Route", systemImage: "map") }   // Remote is in Settings now
-            DocumentsTab().tabItem { Label("Documents", systemImage: "doc.text") }
-            ChatsTab().tabItem { Label("ChatGPT", systemImage: "bubble.left.and.bubble.right") }
-            TodoTab().tabItem { Label("To-do", systemImage: "checklist") }
-            SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }   // Glasses is inside Settings now
-        }
-        .environmentObject(glasses.library)
-        .environmentObject(glasses.todos)
-        .environmentObject(glasses.computers)
-        // Typing a prompt for the lens: opens by itself when the glasses ask for text (tap at the end of a Claude chat).
-        .sheet(isPresented: Binding(get: { glasses.compose?.mode == .phone },
-                                    set: { if !$0, glasses.compose?.mode == .phone { glasses.cancelCompose() } })) {
-            ComposeSheet().environmentObject(glasses)
-        }
-    }
-}
 
 struct ComposeSheet: View {
     @EnvironmentObject var glasses: Glasses
@@ -70,7 +48,6 @@ struct TodoTab: View {
     var body: some View {
         let open = todos.sorted.filter { !$0.done }
         let done = todos.sorted.filter(\.done)
-        NavigationStack {
             List {
                 Section {
                     HStack {
@@ -92,8 +69,7 @@ struct TodoTab: View {
                     }
                 }
             }
-            .navigationTitle("To-do")
-        }
+            .ghostList()
     }
 
     private func row(_ t: Todo) -> some View {
@@ -112,59 +88,6 @@ struct TodoTab: View {
     }
 }
 
-struct GlassesTab: View {
-    @EnvironmentObject var glasses: Glasses
-    @State private var text = "Hello from Ghost OS"
-    /// Inside Settings (no own navigation).
-    var embedded = false
-
-    var body: some View {
-        if embedded { content } else { NavigationStack { content } }
-    }
-
-    private var content: some View {
-            List {
-                Section("Glasses") {
-                    Text(glasses.status)
-                    Button("Search for G2") { glasses.scan() }
-                    ForEach(glasses.found) { device in
-                        Button("Connect: \(device.name)") { glasses.connect(device) }
-                    }
-                    Button("Disconnect", role: .destructive) { glasses.disconnect() }
-                }
-                Section {
-                    if glasses.released {
-                        Button("Take glasses back") { glasses.takeGlassesBack() }
-                    } else {
-                        Button("Release glasses (for the Even app)") { glasses.releaseGlasses() }
-                    }
-                } header: {
-                    Text("Even app")
-                } footer: {
-                    Text("Only one app can hold the glasses. Release them, then open the Even app. To come back: close the Even app (or disconnect there), then Take glasses back.")
-                }
-                Section("Lens") {
-                    Button("Show Ghost on glasses") { glasses.lens.goHome() }
-                    Toggle("iPhone notifications on the glasses", isOn: $glasses.notificationsOn)
-                        .onChange(of: glasses.notificationsOn) { glasses.applyNotifications() }
-                    Picker("Reading", selection: $glasses.readMode) {
-                        Text("Pages").tag("page")
-                        Text("Scroll").tag("scroll")
-                    }
-                    TextField("Text for the lens", text: $text)
-                    Button("Show this text on glasses") { glasses.show(text) }
-                    Text("Last gesture: \(glasses.lastGesture)")
-                }
-                Section("Log") {
-                    ForEach(Array(glasses.log.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.caption.monospaced())
-                    }
-                }
-            }
-            .navigationTitle("GhostProject \(ghostVersion)")
-    }
-}
-
 // MARK: Documents
 
 struct DocumentsTab: View {
@@ -175,10 +98,10 @@ struct DocumentsTab: View {
     static let types: [UTType] = [.pdf, .plainText, .text] + [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
 
     var body: some View {
-        NavigationStack {
             List {
                 Section {
-                    Button { picking = true } label: { Label("Add files (.pdf, .txt, .md)", systemImage: "plus") }
+                    Button { picking = true } label: { Label("ADD FILE · .pdf .txt .md", systemImage: "plus") }
+                        .font(Ghost.mono(14, .bold))
                     Text("Read them on the glasses: Apps → Documents. A line starting with \">>\" in your file becomes a jump point (long press while reading).")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -187,7 +110,7 @@ struct DocumentsTab: View {
                         ForEach(errors, id: \.self) { Text($0).foregroundStyle(.red) }
                     }
                 }
-                Section("On the glasses (\(library.docs.count))") {
+                Section("[ON GLASSES] \(library.docs.count) FILES") {
                     ForEach(library.docs) { d in
                         VStack(alignment: .leading) {
                             Text(d.name)
@@ -198,14 +121,13 @@ struct DocumentsTab: View {
                     .onDelete { idx in idx.map { library.docs[$0].id }.forEach(library.removeDoc) }
                 }
             }
-            .navigationTitle("Documents")
+            .ghostList()
             .fileImporter(isPresented: $picking, allowedContentTypes: Self.types, allowsMultipleSelection: true) { result in
                 switch result {
                 case let .success(urls): errors = library.importFiles(urls)
                 case let .failure(e): errors = [e.localizedDescription]
                 }
             }
-        }
     }
 }
 
@@ -215,10 +137,10 @@ struct ChatsTab: View {
     @EnvironmentObject var library: Library
 
     var body: some View {
-        NavigationStack {
             List {
-                NavigationLink { ConvoView(convoId: nil) } label: { Label("New chat", systemImage: "square.and.pencil") }
-                Section("Chats (newest first, also on the glasses)") {
+                NavigationLink { ConvoView(convoId: nil) } label: { Label("NEW CHAT", systemImage: "square.and.pencil") }
+                    .font(Ghost.mono(14, .bold))
+                Section("CONVERSATIONS · also on the glasses") {
                     ForEach(library.convos) { c in
                         NavigationLink { ConvoView(convoId: c.id) } label: {
                             VStack(alignment: .leading) {
@@ -231,8 +153,7 @@ struct ChatsTab: View {
                     .onDelete { idx in idx.map { library.convos[$0].id }.forEach(library.removeConvo) }
                 }
             }
-            .navigationTitle("ChatGPT")
-        }
+            .ghostList()
     }
 }
 
@@ -281,6 +202,8 @@ struct ConvoView: View {
             Divider()
             composer
         }
+        .background(GhostBackground(skull: 0.05))
+        .font(Ghost.mono(14))
         .navigationTitle(convo?.title ?? "New chat")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $camera) {
@@ -351,7 +274,8 @@ struct ConvoView: View {
                 Button { pickingFiles = true } label: { Image(systemName: "paperclip") }
                 TextField("Message", text: $draft, axis: .vertical)
                     .lineLimit(1 ... 6)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(10)
+                    .overlay(Rectangle().stroke(Ghost.sub, lineWidth: 1))
                     .focused($typing)
                 Button {
                     convoId = library.send(draft, photos: photos, files: files, in: convoId)
@@ -364,6 +288,7 @@ struct ConvoView: View {
             .font(.title3)
         }
         .padding()
+        .background(Color(hex: 0x080808).opacity(0.97))
     }
 }
 
@@ -373,7 +298,7 @@ struct MessageView: View {
     var body: some View {
         let you = turn.role == "user"
         VStack(alignment: .leading, spacing: 6) {
-            Text(you ? "YOU" : "CHATGPT").font(.caption.bold()).foregroundStyle(.secondary)
+            GhostLabel(you ? "YOU" : "CHATGPT")
             if let fs = turn.files, !fs.isEmpty {
                 ForEach(fs) { f in Label(f.name, systemImage: "doc.text").font(.caption).foregroundStyle(.secondary) }
             }
@@ -383,10 +308,13 @@ struct MessageView: View {
                 }
             }
             Text(markdown(turn.content)).textSelection(.enabled)
+                .foregroundStyle(you ? Ghost.onHi : Ghost.text)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(you ? Ghost.hi : Ghost.panel.opacity(0.9))
+                .overlay(Rectangle().stroke(you ? Ghost.hi : Ghost.line, lineWidth: 1))
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(you ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func markdown(_ s: String) -> AttributedString {
@@ -430,138 +358,5 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_: UIImagePickerController) { parent.dismiss() }
-    }
-}
-
-// MARK: Settings
-
-struct SettingsTab: View {
-    @EnvironmentObject var library: Library
-    @EnvironmentObject var computers: Computers
-    @EnvironmentObject var glasses: Glasses
-    @State private var key = ""
-    @State private var check = ""
-    @State private var pcAddress = ""
-    @State private var pcCode = ""
-    @State private var pairing = ""
-    @State private var bkk = ""
-    @State private var bkkNote = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    NavigationLink("Remote & lens preview") { RemoteTab().navigationTitle("Remote") }
-                    NavigationLink("Glasses, lens & log") { GlassesTab(embedded: true) }
-                }
-                Section {
-                    let ring = glasses.info
-                    LabeledContent("Status", value: ring.ringConnected
-                        ? "Connected" + (ring.ringBattery.map { ", \($0)%" } ?? ", battery ?")
-                        : "Not connected")
-                    Button(ring.ringConnected ? "Connect another ring" : "Connect ring") { glasses.scanRing() }
-                        .disabled(!ring.connected)
-                    ForEach(glasses.ringFound, id: \.name) { d in
-                        Button { glasses.connectRing(d) } label: { Label(d.name, systemImage: "circle.circle") }
-                    }
-                    if !glasses.ringStatus.isEmpty { Text(glasses.ringStatus).font(.footnote) }
-                } header: {
-                    Text("R1 ring")
-                } footer: {
-                    Text("Connect the glasses first. The ring must not be connected to the Even app. After the first time Ghost reconnects it by itself.")
-                }
-                Section {
-                    SecureField("BKK API key", text: $bkk)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Save BKK key") {
-                        Navigator.bkkKey = bkk.trimmingCharacters(in: .whitespacesAndNewlines)
-                        bkkNote = Navigator.bkkKey.isEmpty ? "Key removed." : "Saved on this iPhone (Keychain)."
-                    }
-                    if !bkkNote.isEmpty { Text(bkkNote).font(.footnote) }
-                } header: {
-                    Text("BKK (Route)")
-                } footer: {
-                    Text("Your key from opendata.bkk.hu. It stays on this iPhone only. Used for metro / tram / bus and bike routes on the glasses (Apps → Route).")
-                }
-                Section {
-                    ForEach(computers.list) { c in
-                        VStack(alignment: .leading) {
-                            Text(c.name)
-                            Text(computers.online[c.id] == true ? "Connected" : (computers.lastError[c.id] ?? "Waiting..."))
-                                .font(.caption)
-                                .foregroundStyle(computers.online[c.id] == true ? .green : .secondary)
-                            Text(c.address).font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    .onDelete { idx in idx.map { computers.list[$0].id }.forEach(computers.remove) }
-                    TextField("Tailscale address (100.x.y.z)", text: $pcAddress)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Pairing code from Ghost PC", text: $pcCode)
-                        .keyboardType(.numberPad)
-                    Button("Pair this computer") {
-                        pairing = "Pairing..."
-                        Task {
-                            do {
-                                try await computers.pair(address: pcAddress, code: pcCode)
-                                pairing = "Paired."
-                                pcAddress = ""
-                                pcCode = ""
-                            } catch {
-                                pairing = error.localizedDescription
-                            }
-                        }
-                    }
-                    .disabled(pcAddress.isEmpty || pcCode.count < 6)
-                    if !pairing.isEmpty { Text(pairing).font(.footnote) }
-                } header: {
-                    Text("Computers")
-                } footer: {
-                    Text("Open Ghost PC on the computer: it shows its Tailscale address and a 6-digit code. Tailscale must be on, on the computer and on this iPhone. On the glasses: Apps → PC.")
-                }
-                Section {
-                    Picker("Voice language", selection: Binding(get: { SpeechInput.language }, set: { SpeechInput.language = $0; check = "" })) {
-                        Text("English").tag("en-US")
-                        Text("Magyar").tag("hu-HU")
-                    }
-                } header: {
-                    Text("Voice")
-                } footer: {
-                    Text("Hold on the glasses (in a Claude chat) and speak; the iPhone turns it into text.")
-                }
-                Section {
-                    SecureField("OpenAI API key (sk-...)", text: $key)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Save key") {
-                        library.apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                        check = library.apiKey.isEmpty ? "Key removed." : "Saved on this iPhone (Keychain)."
-                    }
-                    TextField("Model", text: $library.model)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Check key and model") {
-                        check = "Checking..."
-                        Task {
-                            do {
-                                try await OpenAI.check(key: library.apiKey, model: library.model)
-                                check = "OK: OpenAI accepts the key and knows \(library.model)."
-                            } catch {
-                                check = error.localizedDescription
-                            }
-                        }
-                    }
-                    if !check.isEmpty { Text(check).font(.footnote) }
-                } header: {
-                    Text("ChatGPT")
-                } footer: {
-                    Text("The key stays on this iPhone only. ChatGPT is asked only when you press Send.")
-                }
-            }
-            .navigationTitle("Settings")
-            .onAppear { key = library.apiKey; bkk = Navigator.bkkKey }
-        }
     }
 }

@@ -1820,7 +1820,8 @@ final class Lens {
             let tailscale = "TAILSCALE: " + (online.isEmpty ? "NO PC" : online.joined(separator: ", "))
             // Left: the next calendar events. Right: Tailscale, glasses, phone (Taki, 2026-11-27).
             // + the R1 ring's battery next to the phone's, once the ring is connected (Taki, 2026-11-29)
-            let ring = glasses.info.ringConnected ? "   RING " + (glasses.info.ringBattery.map { "\($0)%" } ?? "?") : ""
+            // RING only with a real number (the glasses don't pass the ring's battery on; the phone's own ring link is unfinished)
+            let ring = glasses.info.ringBattery.map { "   RING \($0)%" } ?? ""
             let right = [Glyph.fit(tailscale, 220), "GLASSES \(g2)", Glyph.fit("PHONE \(Self.phoneBattery())" + ring, 230)]
             let events = glasses.calendar.lines(max: 3)
             body = (0 ..< 3).map { i in

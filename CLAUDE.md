@@ -651,3 +651,17 @@ route froze the turn and nothing recalculated.
   Settings → R1 ring: Connect ring = sdk.scan(model: .r1) → sdk.connect(to:) (controller path, keeps the glasses);
   status + battery from sdk.ring. The SDK remembers it as default controller (auto-reconnect). Not tested with the ring.
 - Rerouting (0.28.1) not tried yet: today's log has no route at all.
+
+### 0.29.0 (2026-11-29 night): REDESIGN (phone)
+Taki approved the mockup https://claude.ai/artifact/NQityGai5tNqppDd3r3Kbn (v2 grey screens): dark, "matrix/hacker",
+the binary skull faint behind everything, GREY (not green, not white), monospace, square 1 px borders, amber = warnings.
+- Theme.swift (Ghost colours/fonts, GhostBackground = skull + scanlines, GhostPanel, GhostLabel, GhostButtonStyle,
+  .ghostList()), SkullArt.swift (360 px grey JPEG as base64, no resource bundle needed).
+- Shell.swift: ContentView = ONE NavigationStack + burger menu (GhostMenu) with the apps: Home, Documents, ChatGPT,
+  To-do, Route, Claude, Trading, File transfer (SOON), System. Gear (top right) = AppSettings per app: Documents
+  (reading mode, text size), ChatGPT (key, model, check), Route (BKK key), Claude (voice language).
+  HomeApp: tiles (glasses, ring, PC, phone), live lens mirror (stays green), quick buttons, log tail.
+  SystemApp: glasses, ring, computers/pairing, lens (display off, notifications, remote), debug (log).
+  ClaudeApp / TradingApp: status only (full views stay on the glasses). TransferApp: "MODULE NOT LOADED".
+- PhoneViews: TabView, GlassesTab and SettingsTab removed; Documents/ChatGPT/To-do lost their own NavigationStack.
+- Welcome shows RING only with a real number (the glasses don't pass the ring battery; phone-side R1 link unfinished).
