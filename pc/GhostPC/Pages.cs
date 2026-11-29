@@ -10,7 +10,7 @@ namespace GhostPC;
 sealed class HomePage : GhostPage
 {
     readonly GhostState state;
-    readonly PictureBox lens = new() { Location = new Point(1, 1), Size = new Size(576, 288), BackColor = Color.Black, SizeMode = PictureBoxSizeMode.Zoom };
+    readonly PictureBox lens = new() { Location = new Point(1, 1), Size = new Size(T.Sc(576), T.Sc(288)), BackColor = Color.Black, SizeMode = PictureBoxSizeMode.Zoom };
     readonly Card lensCard, pair, ts, upd, logCard;
     readonly Card[] tiles = new Card[4];
     readonly Label lensInfo = T.L("", 10, T.Hi, x: 360, y: 20, w: 240);
@@ -81,30 +81,30 @@ sealed class HomePage : GhostPage
     void Relayout()
     {
         if (logCard == null) return;
-        int W = Math.Max(Width, 950), H = Math.Max(Height, 700);
-        int rc = W >= 1300 ? 380 : 308;
-        int lensW = W - 48 - 16 - rc, lensH = lensW / 2;
-        int maxH = H - 40 - 2 - 16 - 84 - 14 - 170 - 24;   // keep room for the tiles and a log
+        int W = Math.Max(Width, T.Sc(950)), H = Math.Max(Height, T.Sc(700));
+        int m = T.Sc(24), rc = T.Sc(W >= T.Sc(1300) ? 380 : 308);
+        int lensW = W - 2 * m - T.Sc(16) - rc, lensH = lensW / 2;
+        int maxH = H - T.Sc(40 + 2 + 16 + 84 + 14 + 170 + 24);   // keep room for the tiles and a log
         if (lensH > maxH) { lensH = maxH; lensW = lensH * 2; }
-        lensW = Math.Max(lensW, 578);
-        lensH = Math.Max(lensH, 289);
-        lensCard.SetBounds(24, 40, lensW, lensH + 2);
+        lensW = Math.Max(lensW, T.Sc(578));
+        lensH = Math.Max(lensH, T.Sc(289));
+        lensCard.SetBounds(m, T.Sc(40), lensW, lensH + 2);
         lens.SetBounds(1, 1, lensW - 2, lensH);
-        lensInfo.Left = 24 + lensW - lensInfo.Width;
-        int rx = W - 24 - rc;
-        pair.SetBounds(rx, 40, rc, 96);
-        ts.SetBounds(rx, 146, rc, 120);
-        upd.SetBounds(rx, 276, rc, 104);
-        foreach (var l in new[] { node, phones, update }) l.Width = rc - 24;
-        int ty = Math.Max(40 + lensH + 2 + 16, 396), tw = (W - 48 - 30) / 4;
+        lensInfo.Left = m + lensW - lensInfo.Width;
+        int rx = W - m - rc;
+        pair.SetBounds(rx, T.Sc(40), rc, T.Sc(96));
+        ts.SetBounds(rx, T.Sc(146), rc, T.Sc(120));
+        upd.SetBounds(rx, T.Sc(276), rc, T.Sc(104));
+        foreach (var l in new[] { node, phones, update }) l.Width = rc - m;
+        int ty = Math.Max(T.Sc(40) + lensH + 2 + T.Sc(16), T.Sc(396)), gap = T.Sc(10), tw = (W - 2 * m - 3 * gap) / 4;
         for (int i = 0; i < 4; i++)
         {
-            tiles[i].SetBounds(24 + i * (tw + 10), ty, tw, 84);
-            tileValue[i].Width = tileSub[i].Width = tw - 18;
+            tiles[i].SetBounds(m + i * (tw + gap), ty, tw, T.Sc(84));
+            tileValue[i].Width = tileSub[i].Width = tw - T.Sc(18);
         }
-        int ly = ty + 84 + 14;
-        logCard.SetBounds(24, ly, W - 48, Math.Max(120, H - ly - 24));
-        log.Size = new Size(logCard.Width - 24, logCard.Height - 40);
+        int ly = ty + T.Sc(84 + 14);
+        logCard.SetBounds(m, ly, W - 2 * m, Math.Max(T.Sc(120), H - ly - m));
+        log.Size = new Size(logCard.Width - m, logCard.Height - T.Sc(40));
         Invalidate();
     }
 
@@ -142,7 +142,7 @@ sealed class HomePage : GhostPage
         tileValue[3].Text = $"{connected}/{state.Config.Devices.Count}";
         tileSub[3].Text = "paired phones online";
 
-        log.Text = string.Join("\n", Activity.Last(Math.Max(4, log.Height / 17 - 1))) + "\n█";
+        log.Text = string.Join("\n", Activity.Last(Math.Max(4, log.Height / T.Sc(17) - 1))) + "\n█";
     }
 }
 
@@ -167,7 +167,7 @@ sealed class TailscalePage : GhostPage
     readonly Button refresh;
     readonly Card[] cards3 = new Card[3];
     readonly Label[] heads = new Label[5];
-    readonly Panel rule = new() { Location = new Point(24, 214), Size = new Size(902, 1), BackColor = T.Line };
+    readonly Panel rule = new() { Location = new Point(T.Sc(24), T.Sc(214)), Size = new Size(T.Sc(902), 1), BackColor = T.Line };
     readonly Card logCard;
     static readonly int[] BaseX = { 36, 270, 420, 560, 800 };
     const int MaxRows = 16;
@@ -223,28 +223,29 @@ sealed class TailscalePage : GhostPage
     void Relayout()
     {
         if (logCard == null) return;
-        int W = Math.Max(Width, 950), H = Math.Max(Height, 700);
-        float k = (W - 48) / 902f;
-        refresh.Left = W - 24 - refresh.Width;
-        int cw = (W - 48 - 20) / 3;
+        int W = Math.Max(Width, T.Sc(950)), H = Math.Max(Height, T.Sc(700)), m = T.Sc(24);
+        float k = (W - 2f * m) / T.Sc(902);
+        refresh.Left = W - m - refresh.Width;
+        int gap = T.Sc(10), cw = (W - 2 * m - 2 * gap) / 3;
         for (int i = 0; i < 3; i++)
         {
-            cards3[i].SetBounds(24 + i * (cw + 10), 84, cw, 90);
-            foreach (Control c in cards3[i].Controls) c.Width = cw - 24;
+            cards3[i].SetBounds(m + i * (cw + gap), T.Sc(84), cw, T.Sc(90));
+            foreach (Control c in cards3[i].Controls) c.Width = cw - m;
         }
-        int[] cx = BaseX.Select(x => 24 + (int)((x - 24) * k)).ToArray();
+        int[] cx = BaseX.Select(x => m + (int)((T.Sc(x) - m) * k)).ToArray();
         for (int i = 0; i < 5; i++) heads[i].Left = cx[i];
-        rule.Width = W - 48;
-        logCard.SetBounds(24, H - 166, W - 48, 142);
-        log.Width = logCard.Width - 24;
-        visibleRows = Math.Clamp((logCard.Top - 10 - 224) / 38, 1, MaxRows);
+        rule.Width = W - 2 * m;
+        logCard.SetBounds(m, H - T.Sc(166), W - 2 * m, T.Sc(142));
+        log.Width = logCard.Width - m;
+        visibleRows = Math.Clamp((logCard.Top - T.Sc(10 + 224)) / T.Sc(38), 1, MaxRows);
         for (int r = 0; r < rows.Count; r++)
         {
             var (name, ip, st, gh, ping) = rows[r];
-            name.Left = cx[0]; name.Width = cx[1] - cx[0] - 10;
-            ip.Left = cx[1]; ip.Width = cx[2] - cx[1] - 10;
-            st.Left = cx[2]; st.Width = cx[3] - cx[2] - 10;
-            gh.Left = cx[3]; gh.Width = cx[4] - cx[3] - 10;
+            int g10 = T.Sc(10);
+            name.Left = cx[0]; name.Width = cx[1] - cx[0] - g10;
+            ip.Left = cx[1]; ip.Width = cx[2] - cx[1] - g10;
+            st.Left = cx[2]; st.Width = cx[3] - cx[2] - g10;
+            gh.Left = cx[3]; gh.Width = cx[4] - cx[3] - g10;
             ping.Left = cx[4];
         }
         ShowRows();
@@ -350,8 +351,8 @@ sealed class ClaudePage : GhostPage
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        card.Size = new Size(Math.Max(Width, 950) - 48, Math.Max(Height, 700) - 128);
-        list.Size = new Size(card.Width - 24, card.Height - 24);
+        card.Size = new Size(Math.Max(Width, T.Sc(950)) - T.Sc(48), Math.Max(Height, T.Sc(700)) - T.Sc(128));
+        list.Size = new Size(card.Width - T.Sc(24), card.Height - T.Sc(24));
         status.Width = card.Width;
     }
 
@@ -396,8 +397,8 @@ sealed class TradingPage : GhostPage
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        card.Size = new Size(Math.Max(Width, 950) - 48, Math.Max(Height, 700) - 128);
-        list.Size = new Size(card.Width - 24, card.Height - 24);
+        card.Size = new Size(Math.Max(Width, T.Sc(950)) - T.Sc(48), Math.Max(Height, T.Sc(700)) - T.Sc(128));
+        list.Size = new Size(card.Width - T.Sc(24), card.Height - T.Sc(24));
         status.Width = card.Width;
     }
 
@@ -446,8 +447,8 @@ sealed class InfoPage : GhostPage
     {
         base.OnResize(e);
         if (card == null) return;
-        card.SetBounds(24, Math.Max(Height, 700) - 230, Math.Max(Width, 950) - 48, 150);
-        text.Width = card.Width - 32;
+        card.SetBounds(T.Sc(24), Math.Max(Height, T.Sc(700)) - T.Sc(230), Math.Max(Width, T.Sc(950)) - T.Sc(48), T.Sc(150));
+        text.Width = card.Width - T.Sc(32);
     }
 }
 
@@ -457,11 +458,11 @@ sealed class SystemPage : GhostPage
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     readonly GhostState state;
-    readonly TextBox name = new() { Location = new Point(220, 104), Width = 260, BackColor = T.Panel, ForeColor = T.Hi, BorderStyle = BorderStyle.FixedSingle, Font = T.F(14) };
-    readonly CheckBox autostart = new() { Text = "Start with Windows", Location = new Point(36, 150), AutoSize = true, ForeColor = T.Text, BackColor = Color.Transparent, Font = T.F(13) };
+    readonly TextBox name = new() { Location = new Point(T.Sc(260), T.Sc(104)), Width = T.Sc(300), BackColor = T.Panel, ForeColor = T.Hi, BorderStyle = BorderStyle.FixedSingle, Font = T.F(14) };
+    readonly CheckBox autostart = new() { Text = "Start with Windows", Location = new Point(T.Sc(36), T.Sc(150)), AutoSize = true, ForeColor = T.Text, BackColor = Color.Transparent, Font = T.F(13) };
     readonly Label info = T.L("", 12, T.Sub, x: 36, y: 330, w: 880, h: 120);
 
-    public SystemPage(GhostState state, Action quit)
+    public SystemPage(GhostState state, Action quit, Action restart)
     {
         this.state = state;
         Controls.Add(T.L("// SYS_CONFIG", 10, T.Label, x: 24, y: 16));
@@ -496,13 +497,32 @@ sealed class SystemPage : GhostPage
         quitBtn.FlatAppearance.BorderColor = T.Warn;
         quitBtn.Click += (_, _) => quit();
         Controls.Add(quitBtn);
+        // Text size (0.10.0): on top of the screen's scaling; needs a restart (every size is set when the window is made).
+        Controls.Add(T.L("Text size:", 13, T.Text, x: 36, y: 262));
+        (string label, float v)[] sizes = { ("NORMAL", 1f), ("LARGE", 1.15f), ("EXTRA LARGE", 1.3f) };
+        int bx = 180;
+        foreach (var (label, v) in sizes)
+        {
+            bool on = Math.Abs(state.Config.TextSize - v) < 0.01f;
+            var b = T.B(label, bx, 254, label.Length * 11 + 30, 34, filled: on);
+            bx += label.Length * 11 + 40;
+            b.Click += (_, _) =>
+            {
+                if (Math.Abs(state.Config.TextSize - v) < 0.01f) return;
+                state.Config.TextSize = v;
+                state.Save();
+                if (MessageBox.Show("Restart Ghost PC now to use the new text size?", "GhostProject", MessageBoxButtons.YesNo) == DialogResult.Yes) restart();
+            };
+            Controls.Add(b);
+        }
+        Controls.Add(T.L("(limited by the screen size: the window must still fit)", 10, T.Label, x: bx, y: 264));
         Controls.Add(T.L("[DEBUG]", 10, T.Label, x: 36, y: 300));
         Controls.Add(info);
     }
 
     public override void RefreshData()
     {
-        info.Text = $"Ghost PC {GhostState.Version} · port {state.Config.Port} (tailnet + this PC only)\n" +
+        info.Text = $"Ghost PC {GhostState.Version} · port {state.Config.Port} (tailnet + this PC only) · UI scale {T.S:0.00}\n" +
                     $"Paired phones: {state.Config.Devices.Count}\n" +
                     $"Settings: %APPDATA%\\GhostPC\\config.json\n" +
                     $"Running from: {Application.ExecutablePath}\n" +

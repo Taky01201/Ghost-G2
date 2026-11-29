@@ -149,6 +149,10 @@ final class Computers: ObservableObject {
     @Published private(set) var modules: [String: [PcModule]] = [:]
     @Published private(set) var lastError: [String: String] = [:]
     var onChange: () -> Void = {}
+    /// PC sync (0.30.0, PcSync.swift): runs one command from a PC (nil = done, else the error); a PC wants our state.
+    var runCommand: (([String: Any]) async -> String?)?
+    var wantsState: () -> Void = {}
+    private var commandsBusy: Set<String> = []
     /// Live trading data of the computer whose TradingBuddy screen is open (refreshed every second).
     @Published private(set) var trading: TradingSnapshot?
     @Published private(set) var tradingError: String?
@@ -438,6 +442,47 @@ final class Computers: ObservableObject {
         }
     }
 
+    // MARK: PC sync (Documents / ChatGPT / To-do from Ghost PC)
+
+    /// Send our documents / chats / to-dos to every online Ghost PC (older Ghost PCs answer 404: ignored).
+    func pushState(_ body: Data) {
+        for c in list where online[c.id] == true {
+            guard let u = url(c, "sync/state") else { continue }
+            var req = URLRequest(url: u, timeoutInterval: 10)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+            req.httpBody = body
+            Task { _ = try? await URLSession.shared.data(for: req) }
+        }
+    }
+
+    private func fetchCommands(_ c: Computer) async {
+        guard !commandsBusy.contains(c.id), let run = runCommand, let u = url(c, "sync/commands") else { return }
+        commandsBusy.insert(c.id)
+        defer { commandsBusy.remove(c.id) }
+        var req = URLRequest(url: u, timeoutInterval: 30)
+        req.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmds = json["commands"] as? [[String: Any]], !cmds.isEmpty else { return }
+        var ids: [String] = []
+        var errors: [String: String] = [:]
+        for cmd in cmds {
+            guard let id = cmd["id"] as? String else { continue }
+            if let e = await run(cmd) { errors[id] = e }
+            ids.append(id)
+        }
+        guard let du = url(c, "sync/done"),
+              let body = try? JSONSerialization.data(withJSONObject: ["ids": ids, "errors": errors]) else { return }
+        var done = URLRequest(url: du, timeoutInterval: 10)
+        done.httpMethod = "POST"
+        done.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        done.setValue("Bearer " + (Keychain.get("pc-" + c.id) ?? ""), forHTTPHeaderField: "Authorization")
+        done.httpBody = body
+        _ = try? await URLSession.shared.data(for: done)
+    }
+
     private func pollAll() async {
         for c in list { await poll(c) }
     }
@@ -468,6 +513,8 @@ final class Computers: ObservableObject {
             }
             modules[c.id] = mods
             if !wasOnline || oldModules != mods { onChange() }
+            if !wasOnline || json?["needState"] as? Bool == true { wantsState() }
+            if let n = json?["pending"] as? Int, n > 0 { await fetchCommands(c) }
         } catch {
             online[c.id] = false
             lastError[c.id] = "Not reachable: Ghost PC closed, PC asleep, or Tailscale off."

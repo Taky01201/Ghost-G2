@@ -16,6 +16,7 @@ static class Program
         }
         ApplicationConfiguration.Initialize();
         var state = new GhostState();
+        T.InitScale(state.Config.TextSize);
         var server = new GhostServer(state);
         server.StartAsync().GetAwaiter().GetResult();
         Activity.Add(state.ServerError == null ? $"server listening on :{state.Config.Port}" : "server problem: " + state.ServerError);
@@ -27,7 +28,7 @@ static class Program
 sealed class MainForm : Form
 {
     readonly GhostState state;
-    readonly Panel side = new() { Dock = DockStyle.Left, Width = 230, BackColor = T.Side };
+    readonly Panel side = new() { Dock = DockStyle.Left, Width = T.Sc(230), BackColor = T.Side };
     readonly Panel content = new() { Dock = DockStyle.Fill, BackColor = T.Bg };
     readonly List<(NavItem item, GhostPage page)> apps = new();
     readonly Label sideStatus = T.L("", 10, T.Label, w: 210, h: 48);
@@ -45,7 +46,7 @@ sealed class MainForm : Form
         Icon = AppIcon;
         FormBorderStyle = FormBorderStyle.Sizable;   // 0.9.1: resize, maximize, F11 = full screen
         MaximizeBox = true;
-        ClientSize = new Size(1180, 700);
+        ClientSize = new Size(T.Sc(1180), T.Sc(700));
         MinimumSize = Size;
         KeyPreview = true;
         if (state.Config.Maximized) WindowState = FormWindowState.Maximized;
@@ -58,42 +59,38 @@ sealed class MainForm : Form
 
         var burger = T.B("≡", 14, 14, 38, 38);
         burger.Font = T.F(20);
-        burger.Click += (_, _) => Collapse(side.Width > 100);
+        burger.Click += (_, _) => Collapse(side.Width > T.Sc(100));
         side.Controls.Add(burger);
         side.Controls.Add(brand);
-        side.Controls.Add(new Panel { Location = new Point(0, 64), Size = new Size(230, 1), BackColor = T.Line2 });
+        side.Controls.Add(new Panel { Location = new Point(0, T.Sc(64)), Size = new Size(T.Sc(230), 1), BackColor = T.Line2 });
 
         var tailscale = new TailscalePage(state);
         Add("⌂", "Home", new HomePage(state, () => Open(tailscale)));
-        Add("▤", "Documents", new InfoPage("// APP · DOCUMENTS", "DOCUMENTS", "LIVES ON YOUR IPHONE",
-            "Your documents are kept on the iPhone and read on the glasses (Apps → Documents). Add them in the phone app.\n" +
-            "A PC view (sync over Tailscale) can come later.", false));
-        Add("▭", "ChatGPT", new InfoPage("// APP · CHATGPT", "CHATGPT", "LIVES ON YOUR IPHONE",
-            "Chats with ChatGPT (text, photos, files) are kept on the iPhone and shown on the glasses.\nA PC view can come later.", false));
-        Add("√", "To-do", new InfoPage("// APP · TO-DO", "TO-DO", "LIVES ON YOUR IPHONE",
-            "The to-do list is kept on the iPhone and the glasses (Apps → To-do; Ghost can add to it).\nA PC view can come later.", false));
+        Add("▤", "Documents", new DocsPage());
+        Add("▭", "ChatGPT", new ChatPage());
+        Add("√", "To-do", new TodoPage());
         Add(">_", "Claude", new ClaudePage());
         Add("↗", "Trading", new TradingPage());
         Add("⋮", "Tailscale", tailscale);
         var transfer = Add("⇅", "File transfer", new InfoPage("// APP 07", "FILE TRANSFER", "MODULE NOT LOADED",
             "error 0x404: file_transfer: not built yet\nComing later: phone ⇄ laptop ⇄ home PC, over Tailscale.\n[░░░░░░░░░░░░░░░░] 0%█", true));
         transfer.Soon = true;
-        var system = Add("⚙", "System", new SystemPage(state, Quit));
+        var system = Add("⚙", "System", new SystemPage(state, Quit, Restart));
 
-        int y = 76;
+        int y = T.Sc(76);
         foreach (var (item, _) in apps)
         {
             if (item == system) continue;
             item.Location = new Point(0, y);
-            y += 42;
+            y += T.Sc(42);
         }
-        system.Location = new Point(0, ClientSize.Height - 100);
+        system.Location = new Point(0, ClientSize.Height - T.Sc(100));
         system.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-        sideStatus.Location = new Point(14, ClientSize.Height - 54);
+        sideStatus.Location = new Point(T.Sc(14), ClientSize.Height - T.Sc(54));
         sideStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         side.Controls.Add(new Panel
         {
-            Location = new Point(0, ClientSize.Height - 104), Size = new Size(230, 1), BackColor = T.Line2,
+            Location = new Point(0, ClientSize.Height - T.Sc(104)), Size = new Size(T.Sc(230), 1), BackColor = T.Line2,
             Anchor = AnchorStyles.Left | AnchorStyles.Bottom,
         });
         side.Controls.Add(sideStatus);
@@ -164,7 +161,7 @@ sealed class MainForm : Form
 
     NavItem Add(string glyph, string name, GhostPage page)
     {
-        var item = new NavItem { Text = name, Glyph = glyph, Width = 230 };
+        var item = new NavItem { Text = name, Glyph = glyph, Width = T.Sc(230) };
         item.Click += (_, _) => Open(page);
         side.Controls.Add(item);
         apps.Add((item, page));
@@ -183,7 +180,7 @@ sealed class MainForm : Form
 
     void Collapse(bool collapse)
     {
-        side.Width = collapse ? 66 : 230;
+        side.Width = T.Sc(collapse ? 66 : 230);
         brand.Visible = !collapse;
         sideStatus.Visible = !collapse;
         foreach (var (item, _) in apps) item.Width = side.Width;
@@ -210,6 +207,9 @@ sealed class MainForm : Form
             string badge = page switch
             {
                 TradingPage => TradingModule.Status() == "live" ? "LIVE" : "",
+                DocsPage => PhoneSync.Updated == default ? "" : PhoneSync.Docs.Count.ToString(),
+                ChatPage => PhoneSync.Convos.Any(c => c.Pending) ? "● busy" : (PhoneSync.Updated == default ? "" : PhoneSync.Convos.Count.ToString()),
+                TodoPage => PhoneSync.Todos.Count(t => !t.Done) is var n && n > 0 ? $"{n} open" : "",
                 TailscalePage => ip != null ? "UP" : "OFF",
                 _ => "",
             };
@@ -222,6 +222,26 @@ sealed class MainForm : Form
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+    }
+
+    /// Start again (after a text size change): a small script waits for this process to end, then starts the exe.
+    public void Restart()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
+        Directory.CreateDirectory(dir);
+        var pid = Environment.ProcessId;
+        var script = Path.Combine(dir, "restart.cmd");
+        File.WriteAllText(script, $"""
+            @echo off
+            :wait
+            tasklist /FI "PID eq {pid}" | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
+            start "" "{Application.ExecutablePath}"
+            """);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"{script}\"")
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir,
+        });
+        Quit();
     }
 
     void Quit()

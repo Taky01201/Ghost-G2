@@ -686,3 +686,17 @@ true full screen (frameless, over the taskbar), Esc/F11 back. Every page has Rel
 big as fits (2:1, PictureBox Zoom) + right cards + tiles + log to the bottom (more log lines when taller);
 Tailscale = cards/columns scale, up to 16 rows, ping log at the bottom; Claude/Trading/Info pages stretch.
 Verified on the laptop (1920x1200): maximized Home, F11 full-screen Tailscale.
+
+### Ghost PC 0.10.0 + GhostProject 0.30.0 (2026-11-29 night): bigger text, Documents / ChatGPT / To-do on the PC
+- Taki: "text is small af". Cause: pixel fonts ignored Windows' 150% scaling. Now T.S = screen DPI x TextSize
+  (System → NORMAL / LARGE / EXTRA LARGE, restart via %APPDATA%\GhostPC\restart.cmd), capped so the window fits
+  the screen; every font/position goes through T.Sc(). On the laptop S = 1.5.
+- Taki: "why does it say it lives on your phone, can't I do the same from PC?" → PC sync (Sync.cs + PhonePages.cs on
+  the PC, PcSync.swift on the phone). The iPhone stays the owner and the only place with the OpenAI key:
+  phone → POST /sync/state {docs, convos (last 40, last 60 turns, image counts only), todos} on every change
+  (debounced 1.5 s), when a PC comes online, or when /hello says needState. PC actions → command queue (memory);
+  /hello pending > 0 → phone GET /sync/commands → runs doc.add (base64 file → temp → importFiles), doc.remove,
+  chat.send (files → ChatFile.read; library.send), chat.remove, todo.add/toggle/remove/clearDone → POST /sync/done.
+  PC pages: Documents (UPLOAD FILE, REMOVE), ChatGPT (list, transcript, ATTACH, SEND, Ctrl+Enter), To-do.
+  Verified: PC side with a stand-in phone (state → pages filled; to-do toggle queued → fetched → done).
+  NOT verified with the real phone yet (app was closed by the install).

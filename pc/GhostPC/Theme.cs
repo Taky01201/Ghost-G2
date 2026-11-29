@@ -23,7 +23,22 @@ static class T
     public static readonly Color OnHi = Color.FromArgb(10, 10, 10);
 
     static readonly string Mono = PickFont("Cascadia Mono", "Consolas");
-    public static Font F(float px, FontStyle style = FontStyle.Regular) => new(Mono, px, style, GraphicsUnit.Pixel);
+
+    /// UI scale (0.10.0, Taki: "text is small af"): the screen's scaling (150% on his laptop) x the chosen text size,
+    /// capped so the smallest window (1180 x 700 at scale 1) still fits the screen. Every size goes through Sc().
+    public static float S { get; private set; } = 1f;
+    public static int Sc(float v) => (int)Math.Round(v * S);
+
+    public static void InitScale(float textSize)
+    {
+        float dpi = 1f;
+        try { using var g = Graphics.FromHwnd(IntPtr.Zero); dpi = g.DpiX / 96f; } catch { }
+        var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+        float fit = Math.Min((wa.Width - 20) / 1196f, (wa.Height - 10) / 745f);
+        S = Math.Max(1f, Math.Min(dpi * textSize, fit));
+    }
+
+    public static Font F(float px, FontStyle style = FontStyle.Regular) => new(Mono, px * S, style, GraphicsUnit.Pixel);
 
     static string PickFont(params string[] names)
     {
@@ -73,8 +88,8 @@ static class T
 
     public static Label L(string text, float px, Color color, FontStyle style = FontStyle.Regular, int x = 0, int y = 0, int w = 0, int h = 0)
     {
-        var l = new Label { Text = text, Font = F(px, style), ForeColor = color, BackColor = Color.Transparent, Location = new Point(x, y) };
-        if (w > 0) { l.AutoSize = false; l.Size = new Size(w, h > 0 ? h : (int)(px * 1.5f) + 4); }
+        var l = new Label { Text = text, Font = F(px, style), ForeColor = color, BackColor = Color.Transparent, Location = new Point(Sc(x), Sc(y)) };
+        if (w > 0) { l.AutoSize = false; l.Size = new Size(Sc(w), h > 0 ? Sc(h) : Sc(px * 1.5f + 4)); }
         else l.AutoSize = true;
         return l;
     }
@@ -83,7 +98,7 @@ static class T
     {
         var b = new Button
         {
-            Text = text, Location = new Point(x, y), Size = new Size(w, h), FlatStyle = FlatStyle.Flat, Font = F(12, filled ? FontStyle.Bold : FontStyle.Regular),
+            Text = text, Location = new Point(Sc(x), Sc(y)), Size = new Size(Sc(w), Sc(h)), FlatStyle = FlatStyle.Flat, Font = F(12, filled ? FontStyle.Bold : FontStyle.Regular),
             ForeColor = filled ? OnHi : Hi, BackColor = filled ? Hi : Panel, Cursor = Cursors.Hand, TabStop = true,
         };
         b.FlatAppearance.BorderColor = filled ? Hi : Line;
@@ -109,7 +124,8 @@ class GhostPage : Panel
     {
         var g = e.Graphics;
         g.Clear(T.Bg);
-        if (T.Skull != null) g.DrawImage(T.Skull, Width - 620 + 110, Height - 620 + 150, 620, 620);
+        int sk = T.Sc(620);
+        if (T.Skull != null) g.DrawImage(T.Skull, Width - sk + T.Sc(110), Height - sk + T.Sc(150), sk, sk);
         using var scan = new SolidBrush(Color.FromArgb(70, 0, 0, 0));
         for (int y = 2; y < Height; y += 3) g.FillRectangle(scan, 0, y, Width, 1);
     }
@@ -122,8 +138,8 @@ class Card : Panel
     public Card(int x, int y, int w, int h)
     {
         DoubleBuffered = true;
-        Location = new Point(x, y);
-        Size = new Size(w, h);
+        Location = new Point(T.Sc(x), T.Sc(y));
+        Size = new Size(T.Sc(w), T.Sc(h));
         BackColor = T.Panel;
     }
 
@@ -147,7 +163,7 @@ class NavItem : Control
     {
         DoubleBuffered = true;
         Cursor = Cursors.Hand;
-        Height = 40;
+        Height = T.Sc(40);
         TabStop = true;
     }
 
@@ -159,11 +175,12 @@ class NavItem : Control
         var fg = Selected ? T.OnHi : (Soon ? T.Dim : T.Text);
         using var f = T.F(13, Selected ? FontStyle.Bold : FontStyle.Regular);
         using var small = T.F(10);
-        TextRenderer.DrawText(g, Glyph, f, new Point(16, 11), fg);
-        TextRenderer.DrawText(g, Text, f, new Point(42, 11), fg);
+        int ty = (Height - TextRenderer.MeasureText("Ag", f).Height) / 2;
+        TextRenderer.DrawText(g, Glyph, f, new Point(T.Sc(16), ty), fg);
+        TextRenderer.DrawText(g, Text, f, new Point(T.Sc(42), ty), fg);
         if (Soon)
         {
-            var r = new Rectangle(Width - 58, 12, 42, 16);
+            var r = new Rectangle(Width - T.Sc(58), (Height - T.Sc(16)) / 2, T.Sc(42), T.Sc(16));
             using var p = new Pen(T.Warn);
             g.DrawRectangle(p, r);
             TextRenderer.DrawText(g, "SOON", small, r, T.Warn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -171,7 +188,7 @@ class NavItem : Control
         else if (Badge.Length > 0)
         {
             var size = TextRenderer.MeasureText(Badge, small);
-            TextRenderer.DrawText(g, Badge, small, new Point(Width - size.Width - 14, 13), Selected ? T.OnHi : T.Sub);
+            TextRenderer.DrawText(g, Badge, small, new Point(Width - size.Width - T.Sc(14), (Height - size.Height) / 2), Selected ? T.OnHi : T.Sub);
         }
         if (Focused) { using var p = new Pen(T.Sub) { DashStyle = DashStyle.Dot }; g.DrawRectangle(p, 1, 1, Width - 3, Height - 3); }
     }

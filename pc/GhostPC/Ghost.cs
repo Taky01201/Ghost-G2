@@ -30,12 +30,14 @@ public sealed class GhostConfig
     public int Port { get; set; } = 7777;
     /// The window was maximized when it was last closed / hidden (0.9.1).
     public bool Maximized { get; set; }
+    /// Text size on top of the screen's scaling: 1 = normal, 1.15 = large, 1.3 = extra large (0.10.0).
+    public float TextSize { get; set; } = 1f;
     public List<PairedDevice> Devices { get; set; } = new();
 }
 
 public sealed class GhostState
 {
-    public const string Version = "0.9.1";
+    public const string Version = "0.10.0";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -169,7 +171,36 @@ public sealed class GhostServer
                 var device = Authorized(ctx);
                 if (device == null) return Results.Json(new { error = "Not paired. Pair again with the code in Ghost PC." }, statusCode: 401);
                 state.LastSeen[device.Name] = DateTime.UtcNow;
-                return Results.Json(new { name = state.Config.Name, version = GhostState.Version, modules = Modules() });
+                return Results.Json(new
+                {
+                    name = state.Config.Name, version = GhostState.Version, modules = Modules(),
+                    pending = PhoneSync.Pending,                      // commands from the PC's Documents / ChatGPT / To-do
+                    needState = PhoneSync.Updated == default,         // "send me your documents, chats and to-dos"
+                });
+            });
+
+            app.MapPost("/sync/state", async (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                state.LastSeen[device.Name] = DateTime.UtcNow;
+                PhoneSync.SetState(await System.Text.Json.Nodes.JsonNode.ParseAsync(ctx.Request.Body), device.Name);
+                return Results.Json(new { ok = true });
+            });
+
+            app.MapGet("/sync/commands", (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                return Results.Text(PhoneSync.Commands().ToJsonString(), "application/json");
+            });
+
+            app.MapPost("/sync/done", async (HttpContext ctx) =>
+            {
+                var device = Authorized(ctx);
+                if (device == null) return Results.Json(new { error = "Not paired." }, statusCode: 401);
+                PhoneSync.Done(await System.Text.Json.Nodes.JsonNode.ParseAsync(ctx.Request.Body));
+                return Results.Json(new { ok = true });
             });
 
             app.MapGet("/trading", (HttpContext ctx) =>

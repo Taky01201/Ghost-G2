@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.29.0"
+let ghostVersion = "0.30.0"
 
 @main
 struct GhostOSApp: App {
@@ -84,13 +84,17 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     /// Set while a connect attempt runs: SDK "disconnected" updates and the end of a scan don't overwrite the status.
     private var connectingTo: String?
     private var connectTimeout: Task<Void, Never>?
+    /// Debounced send of documents / chats / to-dos to Ghost PC (PcSync.swift).
+    var syncTask: Task<Void, Never>?
 
     override init() {
         super.init()
         sdk.delegate = self
         computers.onChange = { [weak self] in self?.lens.computersChanged() }
         calendar.onChange = { [weak self] in self?.lens.computersChanged() }
-        todos.onChange = { [weak self] in self?.lens.todosChanged() }
+        todos.onChange = { [weak self] in self?.lens.todosChanged(); self?.scheduleSync() }
+        computers.runCommand = { [weak self] cmd in await self?.runPcCommand(cmd) }
+        computers.wantsState = { [weak self] in self?.scheduleSync() }
         nav.onChange = { [weak self] in self?.lens.navChanged() }
         nav.log = { [weak self] in self?.note($0) }
         calendar.requestAccess()
@@ -106,6 +110,7 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         }
         library.onChange = { [weak self] convoId, fromPhone in
             self?.lens.libraryChanged(convoId: convoId, fromPhone: fromPhone)
+            self?.scheduleSync()
         }
         note("app start \(ghostVersion), remembered glasses: \(savedGlassesName ?? "none")")
         autoReconnect()
