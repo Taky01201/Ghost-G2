@@ -38,10 +38,11 @@ the iPhone app.
    cd C:\Claude\EvenRealitiesG2\GhostOS\pc\GhostPC
    dotnet build -c Release
    ```
-   The app is `bin\Release\net10.0-windows\GhostPC.exe`.
+   The app is `bin\Release\net10.0-windows\GhostProject.exe`. Run it from there (the self-update only works for
+   a copy built inside the cloned repo).
 4. **Start it by double click** (Explorer), NOT from a Claude Code / terminal shell: a shell started by Claude Code
    passes its own CLAUDE*/ANTHROPIC* variables. Ghost PC strips them, but start it normally anyway.
-5. **Start with Windows:** put a shortcut to `GhostPC.exe` in the Startup folder (Win+R → `shell:startup`).
+5. **Start with Windows:** tick **Start with Windows** in the Ghost PC window.
 6. **Never sleep** (the screen may turn off), or the glasses can't reach it from outside:
    `powercfg /change standby-timeout-ac 0`
 7. **Firewall:** Ghost PC listens on port **7777** and only answers Tailscale (100.64.0.0/10) and this PC itself.
@@ -79,10 +80,13 @@ Extra lessons from the laptop:
 
 ## Updates: how the PCs stay the same
 
-Nothing syncs by itself. The code lives on GitHub (`Taky01201/Ghost-G2`):
+The code lives on GitHub: **Taky01201/Ghost-G2** (private: the PC must be logged in to GitHub once; Git for
+Windows opens a browser login on the first `git clone`).
 - The PC where changes are made: commit + push (Claude does this after each version).
-- Any other PC: `git pull` in `C:\Claude\EvenRealitiesG2\GhostOS`, then
-  - Ghost PC changed: close Ghost PC (its .exe is locked while it runs), `dotnet build -c Release` in `pc\GhostPC`,
-    start it again.
-  - iPhone app changed: only ONE machine needs to install it on the phone (`xtool dev`); the phone is shared.
+- **Ghost PC updates itself** (since Ghost PC 0.8.0): 20 s after it starts, then every 6 hours, or with
+  **Check for updates now** in its window, it runs `git fetch`; if GitHub has new commits it does `git pull`, and if
+  `pc/GhostPC` changed it closes, rebuilds (`dotnet build -c Release`) and starts again by itself (~15 s offline).
+  It never updates a copy with local edits or local commits (the window says so). Log: `%APPDATA%\GhostPC\update.log`.
+- The pull also brings the newest iPhone code, but only ONE machine needs to install it on the phone (`xtool dev`);
+  the phone is shared.
 - Per-PC things are NOT in git and shouldn't be: pairing (`%APPDATA%\GhostPC\`), keys (phone Keychain), WSL/xtool login.
