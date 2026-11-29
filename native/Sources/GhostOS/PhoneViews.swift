@@ -438,6 +438,7 @@ struct CameraPicker: UIViewControllerRepresentable {
 struct SettingsTab: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var computers: Computers
+    @EnvironmentObject var glasses: Glasses
     @State private var key = ""
     @State private var check = ""
     @State private var pcAddress = ""
@@ -452,6 +453,22 @@ struct SettingsTab: View {
                 Section {
                     NavigationLink("Remote & lens preview") { RemoteTab().navigationTitle("Remote") }
                     NavigationLink("Glasses, lens & log") { GlassesTab(embedded: true) }
+                }
+                Section {
+                    let ring = glasses.info
+                    LabeledContent("Status", value: ring.ringConnected
+                        ? "Connected" + (ring.ringBattery.map { ", \($0)%" } ?? ", battery ?")
+                        : "Not connected")
+                    Button(ring.ringConnected ? "Connect another ring" : "Connect ring") { glasses.scanRing() }
+                        .disabled(!ring.connected)
+                    ForEach(glasses.ringFound, id: \.name) { d in
+                        Button { glasses.connectRing(d) } label: { Label(d.name, systemImage: "circle.circle") }
+                    }
+                    if !glasses.ringStatus.isEmpty { Text(glasses.ringStatus).font(.footnote) }
+                } header: {
+                    Text("R1 ring")
+                } footer: {
+                    Text("Connect the glasses first. The ring must not be connected to the Even app. After the first time Ghost reconnects it by itself.")
                 }
                 Section {
                     SecureField("BKK API key", text: $bkk)

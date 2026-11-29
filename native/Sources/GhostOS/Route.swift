@@ -101,22 +101,39 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         manager.distanceFilter = 3
         manager.activityType = .otherNavigation
         manager.pausesLocationUpdatesAutomatically = false
+        // standing still sends no GPS updates, so check every 30 s whether anything still needs the GPS
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.stopLocationIfIdle() }
+        }
     }
 
     // MARK: location
 
+    /// GPS only while it's needed (0.28.3: it used to run all day from app start, the iPhone showed a route the whole time):
+    /// planning (search / route list / the Route tab) = 2 minutes, foreground only; a running route = background too,
+    /// until you end it or ~1 minute after you arrived.
+    private var planningUntil = Date.distantPast
+
     func startLocation() {
+        planningUntil = Date().addingTimeInterval(120)
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
-        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
-            manager.allowsBackgroundLocationUpdates = true   // UIBackgroundModes: location
-            manager.showsBackgroundLocationIndicator = true
-        }
+        let allowed = manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+        let background = running && !arrived && allowed
+        manager.allowsBackgroundLocationUpdates = background   // UIBackgroundModes: location (only during a route)
+        manager.showsBackgroundLocationIndicator = background
         manager.startUpdatingLocation()
     }
 
     func stopLocation() {
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
+        manager.showsBackgroundLocationIndicator = false
+    }
+
+    /// Nothing needs the GPS any more → off.
+    private func stopLocationIfIdle() {
+        let routeNeedsIt = running && (!arrived || Date().timeIntervalSince(arrivedAt ?? Date()) < 60)
+        if !routeNeedsIt && Date() > planningUntil { stopLocation() }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -132,13 +149,15 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             if status == .denied || status == .restricted {
                 self.error = "Location is off for GhostProject (iPhone Settings → GhostProject → Location)."
                 self.onChange()
-            } else if status == .authorizedWhenInUse || status == .authorizedAlways {
-                self.startLocation()
+            } else if (status == .authorizedWhenInUse || status == .authorizedAlways),
+                      self.running || Date() < self.planningUntil {
+                self.startLocation()   // only if something is waiting for it (NOT at every app start)
             }
         }
     }
 
     private var lastDraw = Date.distantPast
+    private var arrivedAt: Date?
     private var nearBoard = false
     /// Off the route → a new route from where you are (walk / car / bike; not BKK).
     @Published private(set) var rerouting = false
@@ -149,7 +168,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         location = l
         if l.course >= 0, l.speed > 0.7 { heading = l.course }   // standing still: keep the last direction
         if running { ensureStreets() }
-        guard running, !arrived else { return }
+        guard running, !arrived else { stopLocationIfIdle(); return }
         var advanced = false
         while stepIndex < steps.count {
             let s = steps[stepIndex]
@@ -163,12 +182,13 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                 reached = d < max(s.radius, min(l.horizontalAccuracy, 50))
             }
             guard reached else { break }
-            if stepIndex == steps.count - 1 { arrived = true; break }
+            if stepIndex == steps.count - 1 { arrived = true; arrivedAt = Date(); break }
             stepIndex += 1
             nearBoard = false
             advanced = true
         }
         checkOffRoute(l)
+        stopLocationIfIdle()
         if advanced || arrived || Date().timeIntervalSince(lastDraw) > 2 {
             lastDraw = Date()
             onChange()
@@ -659,6 +679,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
         path = []
         arrival = nil
         arrived = false
+        arrivedAt = nil
         options = []
         stopLocation()
         onChange()

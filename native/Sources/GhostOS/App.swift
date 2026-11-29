@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.28.2"
+let ghostVersion = "0.28.3"
 
 @main
 struct GhostOSApp: App {
@@ -149,6 +149,45 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
             })
         } catch {
             status = "Scan failed: \(error)"
+        }
+    }
+
+    // MARK: R1 ring (0.28.3): Ghost never connected it, so the glasses had no ring address and no battery came.
+    // The SDK's own way: scan for .r1 → connect → the SDK tells the glasses to link the ring, and remembers it.
+    @Published var ringFound: [Device] = []
+    @Published var ringStatus = ""
+    private var ringScan: ScanSession?
+
+    func scanRing() {
+        ringFound = []
+        ringStatus = "Searching for the ring... (wake it: tap it)"
+        do {
+            ringScan = try sdk.scan(model: .r1, timeout: 15, onResults: { [weak self] devices in
+                Task { @MainActor in self?.ringFound = devices }
+            }, onComplete: { [weak self] devices in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.ringFound = devices
+                    if !self.info.ringConnected {
+                        self.ringStatus = devices.isEmpty
+                            ? "No ring found. Is it charged, and not connected to the Even app?" : "Tap your ring."
+                    }
+                }
+            })
+            note("ring: scanning")
+        } catch {
+            ringStatus = "Ring scan failed: \(error)"
+        }
+    }
+
+    func connectRing(_ device: Device) {
+        ringScan?.stop()
+        do {
+            try sdk.connect(to: device)
+            ringStatus = "Connecting to \(device.name)..."
+            note("ring: connecting to \(device.name)")
+        } catch {
+            ringStatus = "Ring connect failed: \(error)"
         }
     }
 
@@ -303,6 +342,10 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
                 ringConnected: sdk.ring.connected, ringBattery: sdk.ring.battery
             )
             status = "Connected" + (battery.level.map { ", battery \($0)%" } ?? "") + (ready ? "" : " (starting...)")
+            if info.ringConnected, ringStatus.hasPrefix("Connecting") {
+                ringStatus = "Ring connected" + (info.ringBattery.map { ", battery \($0)%" } ?? "")
+                note("ring: " + ringStatus)
+            }
             if ready && !wasReady {
                 applyNotifications()
                 sendSystemMenu()

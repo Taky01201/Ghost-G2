@@ -124,6 +124,7 @@ struct RouteTab: View {
             .padding(.top, 4)
         }
         .safeAreaInset(edge: .bottom) { if place != nil { card } }
+        .onDisappear { if !nav.running { nav.stopLocation() } }   // leaving the Route tab: GPS off
         .onAppear {
             nav.startLocation()
             if let m = UserDefaults.standard.string(forKey: "routeMode").flatMap(Navigator.Mode.init(rawValue:)) { mode = m }

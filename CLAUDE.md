@@ -640,3 +640,14 @@ route froze the turn and nothing recalculated.
   the SDK's R1 controller). GlassesInfo.ringConnected/ringBattery; Welcome row 3 = "PHONE 80%   RING 60%" when connected.
   NOT verified: whether the SDK connects the R1 for Ghost (it connects when the glasses report controllerMacAddress).
 - Repo: github.com/Taky01201/Ghost-G2 (PRIVATE).
+
+### 0.28.3 (2026-11-29 night)
+- Taki: "my iPhone always displays that a route is going". Cause: locationManagerDidChangeAuthorization (fires at
+  every app start) called startLocation() = GPS + background updates + blue indicator all day. Now: GPS only while
+  needed: planning = 2 min, foreground only (planningUntil); a running route = background until ended or 60 s after
+  arriving (arrivedAt); Route tab onDisappear stops it when no route; a 30 s timer turns idle GPS off.
+- Ring: log said "G2: connectController - invalid MAC format:" → Ghost never connected the R1 (the SDK only links it
+  after the app connects the ring itself: R1.swift markConnected sets controllerMacAddress, then G2 RING_CONNECT_INFO).
+  Settings → R1 ring: Connect ring = sdk.scan(model: .r1) → sdk.connect(to:) (controller path, keeps the glasses);
+  status + battery from sdk.ring. The SDK remembers it as default controller (auto-reconnect). Not tested with the ring.
+- Rerouting (0.28.1) not tried yet: today's log has no route at all.
