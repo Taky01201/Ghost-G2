@@ -28,12 +28,14 @@ public sealed class GhostConfig
     /// Shown on the glasses ("LAPTOP", "HOME PC").
     public string Name { get; set; } = Environment.MachineName;
     public int Port { get; set; } = 7777;
+    /// The window was maximized when it was last closed / hidden (0.9.1).
+    public bool Maximized { get; set; }
     public List<PairedDevice> Devices { get; set; } = new();
 }
 
 public sealed class GhostState
 {
-    public const string Version = "0.9.0";
+    public const string Version = "0.9.1";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };

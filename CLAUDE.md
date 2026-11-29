@@ -679,3 +679,10 @@ the binary skull faint behind everything, GREY (not green, not white), monospace
   forget phones, update log, quit, debug).
 - Activity.cs: in-memory log (server start, /pair, /claude/*, /files/list, phones connect/leave, updater lines).
 - Verified on the laptop with screenshots: Home, Tailscale (real tailnet: Boss, iPhone, THE-KING), PING works.
+
+### Ghost PC 0.9.1 (2026-11-29 night): full screen
+Taki: "make the windows app fullscreen". Window is Sizable + maximize (remembered: GhostConfig.Maximized), F11 =
+true full screen (frameless, over the taskbar), Esc/F11 back. Every page has Relayout()/OnResize: Home = lens as
+big as fits (2:1, PictureBox Zoom) + right cards + tiles + log to the bottom (more log lines when taller);
+Tailscale = cards/columns scale, up to 16 rows, ping log at the bottom; Claude/Trading/Info pages stretch.
+Verified on the laptop (1920x1200): maximized Home, F11 full-screen Tailscale.

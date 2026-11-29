@@ -43,9 +43,12 @@ sealed class MainForm : Form
         this.state = state;
         Text = $"GhostProject // PC node · v{GhostState.Version}";
         Icon = AppIcon;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;   // 0.9.1: resize, maximize, F11 = full screen
+        MaximizeBox = true;
         ClientSize = new Size(1180, 700);
+        MinimumSize = Size;
+        KeyPreview = true;
+        if (state.Config.Maximized) WindowState = FormWindowState.Maximized;
         BackColor = T.Bg;
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -85,8 +88,14 @@ sealed class MainForm : Form
             y += 42;
         }
         system.Location = new Point(0, ClientSize.Height - 100);
+        system.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         sideStatus.Location = new Point(14, ClientSize.Height - 54);
-        side.Controls.Add(new Panel { Location = new Point(0, ClientSize.Height - 104), Size = new Size(230, 1), BackColor = T.Line2 });
+        sideStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        side.Controls.Add(new Panel
+        {
+            Location = new Point(0, ClientSize.Height - 104), Size = new Size(230, 1), BackColor = T.Line2,
+            Anchor = AnchorStyles.Left | AnchorStyles.Bottom,
+        });
         side.Controls.Add(sideStatus);
 
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -106,6 +115,51 @@ sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         T.DarkTitleBar(Handle);
+    }
+
+    // F11 = full screen (no frame, over the taskbar), Esc / F11 = back.
+    FormWindowState beforeFull;
+    bool full;
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F11 || (e.KeyCode == Keys.Escape && full))
+        {
+            ToggleFull();
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    void ToggleFull()
+    {
+        full = !full;
+        if (full)
+        {
+            beforeFull = WindowState;
+            WindowState = FormWindowState.Normal;   // needed so the frameless maximize covers the taskbar
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Maximized;
+        }
+        else
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+            WindowState = beforeFull;
+            T.DarkTitleBar(Handle);
+        }
+    }
+
+    protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); RememberMaximized(); }
+
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); RememberMaximized(); }
+
+    void RememberMaximized()
+    {
+        if (full || WindowState == FormWindowState.Minimized || !IsHandleCreated) return;
+        bool max = WindowState == FormWindowState.Maximized;
+        if (max == state.Config.Maximized) return;
+        state.Config.Maximized = max;
+        state.Save();
     }
 
     NavItem Add(string glyph, string name, GhostPage page)

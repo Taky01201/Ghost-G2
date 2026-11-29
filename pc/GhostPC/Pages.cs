@@ -1,4 +1,5 @@
-// The pages of the Ghost PC window (redesign 0.9.0). The content area is 950 x 700 (fixed window).
+// The pages of the Ghost PC window (redesign 0.9.0). Smallest content area 950 x 700; 0.9.1: the window can be
+// maximized / full screen (F11), and every page lays itself out again for its size (Relayout).
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
 
@@ -9,7 +10,9 @@ namespace GhostPC;
 sealed class HomePage : GhostPage
 {
     readonly GhostState state;
-    readonly PictureBox lens = new() { Location = new Point(1, 1), Size = new Size(576, 288), BackColor = Color.Black };
+    readonly PictureBox lens = new() { Location = new Point(1, 1), Size = new Size(576, 288), BackColor = Color.Black, SizeMode = PictureBoxSizeMode.Zoom };
+    readonly Card lensCard, pair, ts, upd, logCard;
+    readonly Card[] tiles = new Card[4];
     readonly Label lensInfo = T.L("", 10, T.Hi, x: 360, y: 20, w: 240);
     readonly Label code = T.L("", 40, T.Hi, x: 12, y: 28, w: 280, h: 46);
     readonly Label node = T.L("", 12, T.Text, x: 12, y: 30, w: 284, h: 18);
@@ -26,16 +29,16 @@ sealed class HomePage : GhostPage
         Controls.Add(T.L("> LENS_MIRROR 576×288", 10, T.Label, x: 24, y: 20));
         Controls.Add(lensInfo);
         lensInfo.TextAlign = ContentAlignment.TopRight;
-        var lensCard = new Card(24, 40, 578, 290) { Border = T.Sub };
+        lensCard = new Card(24, 40, 578, 290) { Border = T.Sub };
         lensCard.Controls.Add(lens);
         Controls.Add(lensCard);
 
-        var pair = new Card(618, 40, 308, 96);
+        pair = new Card(618, 40, 308, 96);
         pair.Controls.Add(T.L("PAIRING CODE", 10, T.Label, x: 12, y: 10));
         pair.Controls.Add(code);
         Controls.Add(pair);
 
-        var ts = new Card(618, 146, 308, 120);
+        ts = new Card(618, 146, 308, 120);
         ts.Controls.Add(T.L("TAILSCALE", 10, T.Label, x: 12, y: 10));
         ts.Controls.Add(node);
         ts.Controls.Add(phones);
@@ -45,7 +48,7 @@ sealed class HomePage : GhostPage
         ts.Controls.Add(open);
         Controls.Add(ts);
 
-        var upd = new Card(618, 276, 308, 104);
+        upd = new Card(618, 276, 308, 104);
         upd.Controls.Add(T.L("UPDATES", 10, T.Label, x: 12, y: 10));
         upd.Controls.Add(update);
         var check = T.B("> CHECK NOW", 12, 64, 130, 30);
@@ -56,7 +59,7 @@ sealed class HomePage : GhostPage
         string[] titles = { "MOD::TRADING", "MOD::CLAUDE", "MOD::FILES", "MOD::PHONES" };
         for (int i = 0; i < 4; i++)
         {
-            var c = new Card(24 + i * 228, 396, 218, 84);
+            var c = tiles[i] = new Card(24 + i * 228, 396, 218, 84);
             c.Controls.Add(T.L(titles[i], 10, T.Label, x: 12, y: 10));
             tileValue[i] = T.L("", 22, T.Hi, x: 12, y: 28, w: 200, h: 28);
             tileSub[i] = T.L("", 10, T.Sub, x: 12, y: 60, w: 200, h: 16);
@@ -65,10 +68,44 @@ sealed class HomePage : GhostPage
             Controls.Add(c);
         }
 
-        var logCard = new Card(24, 494, 902, 182) { BackColor = Color.FromArgb(2, 2, 2), Border = T.Line2 };
+        logCard = new Card(24, 494, 902, 182) { BackColor = Color.FromArgb(2, 2, 2), Border = T.Line2 };
         logCard.Controls.Add(T.L($"root@{Environment.MachineName.ToLowerInvariant()}:~/ghost$ tail -f ghostpc.log", 11, T.Label, x: 12, y: 10));
         logCard.Controls.Add(log);
         Controls.Add(logCard);
+        Relayout();
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
+
+    /// Lens as big as fits (2:1) on the left, the three cards on the right, tiles, then the log to the bottom.
+    void Relayout()
+    {
+        if (logCard == null) return;
+        int W = Math.Max(Width, 950), H = Math.Max(Height, 700);
+        int rc = W >= 1300 ? 380 : 308;
+        int lensW = W - 48 - 16 - rc, lensH = lensW / 2;
+        int maxH = H - 40 - 2 - 16 - 84 - 14 - 170 - 24;   // keep room for the tiles and a log
+        if (lensH > maxH) { lensH = maxH; lensW = lensH * 2; }
+        lensW = Math.Max(lensW, 578);
+        lensH = Math.Max(lensH, 289);
+        lensCard.SetBounds(24, 40, lensW, lensH + 2);
+        lens.SetBounds(1, 1, lensW - 2, lensH);
+        lensInfo.Left = 24 + lensW - lensInfo.Width;
+        int rx = W - 24 - rc;
+        pair.SetBounds(rx, 40, rc, 96);
+        ts.SetBounds(rx, 146, rc, 120);
+        upd.SetBounds(rx, 276, rc, 104);
+        foreach (var l in new[] { node, phones, update }) l.Width = rc - 24;
+        int ty = Math.Max(40 + lensH + 2 + 16, 396), tw = (W - 48 - 30) / 4;
+        for (int i = 0; i < 4; i++)
+        {
+            tiles[i].SetBounds(24 + i * (tw + 10), ty, tw, 84);
+            tileValue[i].Width = tileSub[i].Width = tw - 18;
+        }
+        int ly = ty + 84 + 14;
+        logCard.SetBounds(24, ly, W - 48, Math.Max(120, H - ly - 24));
+        log.Size = new Size(logCard.Width - 24, logCard.Height - 40);
+        Invalidate();
     }
 
     public override void RefreshData()
@@ -105,7 +142,7 @@ sealed class HomePage : GhostPage
         tileValue[3].Text = $"{connected}/{state.Config.Devices.Count}";
         tileSub[3].Text = "paired phones online";
 
-        log.Text = string.Join("\n", Activity.Last(10)) + "\n█";
+        log.Text = string.Join("\n", Activity.Last(Math.Max(4, log.Height / 17 - 1))) + "\n█";
     }
 }
 
@@ -127,20 +164,27 @@ sealed class TailscalePage : GhostPage
     readonly Dictionary<string, string> ghost = new();
     DateTime lastPoll = DateTime.MinValue;
     bool polling;
+    readonly Button refresh;
+    readonly Card[] cards3 = new Card[3];
+    readonly Label[] heads = new Label[5];
+    readonly Panel rule = new() { Location = new Point(24, 214), Size = new Size(902, 1), BackColor = T.Line };
+    readonly Card logCard;
+    static readonly int[] BaseX = { 36, 270, 420, 560, 800 };
+    const int MaxRows = 16;
 
     public TailscalePage(GhostState state)
     {
         this.state = state;
         Controls.Add(T.L("// APP · TAILNET", 10, T.Label, x: 24, y: 16));
         Controls.Add(T.L("TAILSCALE", 30, T.Hi, x: 22, y: 30));
-        var refresh = T.B("⟳ REFRESH", 806, 30, 120);
+        refresh = T.B("⟳ REFRESH", 806, 30, 120);
         refresh.Click += (_, _) => lastPoll = DateTime.MinValue;
         Controls.Add(refresh);
 
         (string title, Label v, Label s)[] cards = { ("THIS NODE", nodeName, nodeSub), ("GHOST SERVER", server, serverSub), ("TAILSCALE", tsState, tsSub) };
         for (int i = 0; i < 3; i++)
         {
-            var c = new Card(24 + i * 304, 84, 294, 90) { Border = i == 0 ? T.Sub : T.Line };
+            var c = cards3[i] = new Card(24 + i * 304, 84, 294, 90) { Border = i == 0 ? T.Sub : T.Line };
             c.Controls.Add(T.L(cards[i].title, 10, T.Label, x: 12, y: 10));
             c.Controls.Add(cards[i].v);
             c.Controls.Add(cards[i].s);
@@ -149,9 +193,9 @@ sealed class TailscalePage : GhostPage
 
         int[] cx = { 36, 270, 420, 560, 800 };
         string[] head = { "DEVICE", "ADDRESS", "STATUS", "GHOST", "" };
-        for (int i = 0; i < 5; i++) Controls.Add(T.L(head[i], 10, T.Label, x: cx[i], y: 194));
-        Controls.Add(new Panel { Location = new Point(24, 214), Size = new Size(902, 1), BackColor = T.Line });
-        for (int r = 0; r < 7; r++)
+        for (int i = 0; i < 5; i++) Controls.Add(heads[i] = T.L(head[i], 10, T.Label, x: cx[i], y: 194));
+        Controls.Add(rule);
+        for (int r = 0; r < MaxRows; r++)
         {
             int y = 224 + r * 38;
             var row = (T.L("", 13, T.Hi, x: cx[0], y: y, w: 230, h: 20), T.L("", 12, T.Sub, x: cx[1], y: y, w: 145, h: 20),
@@ -165,10 +209,46 @@ sealed class TailscalePage : GhostPage
             rows.Add(row);
         }
 
-        var logCard = new Card(24, 534, 902, 142) { BackColor = Color.FromArgb(2, 2, 2), Border = T.Line2 };
+        logCard = new Card(24, 534, 902, 142) { BackColor = Color.FromArgb(2, 2, 2), Border = T.Line2 };
         logCard.Controls.Add(T.L($"root@{Environment.MachineName.ToLowerInvariant()}:~$ tailscale ping", 11, T.Label, x: 12, y: 10));
         logCard.Controls.Add(log);
         Controls.Add(logCard);
+        Relayout();
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
+
+    int visibleRows = 7;
+
+    void Relayout()
+    {
+        if (logCard == null) return;
+        int W = Math.Max(Width, 950), H = Math.Max(Height, 700);
+        float k = (W - 48) / 902f;
+        refresh.Left = W - 24 - refresh.Width;
+        int cw = (W - 48 - 20) / 3;
+        for (int i = 0; i < 3; i++)
+        {
+            cards3[i].SetBounds(24 + i * (cw + 10), 84, cw, 90);
+            foreach (Control c in cards3[i].Controls) c.Width = cw - 24;
+        }
+        int[] cx = BaseX.Select(x => 24 + (int)((x - 24) * k)).ToArray();
+        for (int i = 0; i < 5; i++) heads[i].Left = cx[i];
+        rule.Width = W - 48;
+        logCard.SetBounds(24, H - 166, W - 48, 142);
+        log.Width = logCard.Width - 24;
+        visibleRows = Math.Clamp((logCard.Top - 10 - 224) / 38, 1, MaxRows);
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var (name, ip, st, gh, ping) = rows[r];
+            name.Left = cx[0]; name.Width = cx[1] - cx[0] - 10;
+            ip.Left = cx[1]; ip.Width = cx[2] - cx[1] - 10;
+            st.Left = cx[2]; st.Width = cx[3] - cx[2] - 10;
+            gh.Left = cx[3]; gh.Width = cx[4] - cx[3] - 10;
+            ping.Left = cx[4];
+        }
+        ShowRows();
+        Invalidate();
     }
 
     public override void RefreshData()
@@ -212,7 +292,7 @@ sealed class TailscalePage : GhostPage
         for (int r = 0; r < rows.Count; r++)
         {
             var (name, ip, st, gh, ping) = rows[r];
-            if (r >= s.Devices.Count) { name.Text = ip.Text = st.Text = gh.Text = ""; ping.Visible = false; continue; }
+            if (r >= s.Devices.Count || r >= visibleRows) { name.Text = ip.Text = st.Text = gh.Text = ""; ping.Visible = false; continue; }
             var d = s.Devices[r];
             name.Text = d.Name + (d.Self ? " (this PC)" : "");
             ip.Text = d.Ip;
@@ -255,6 +335,7 @@ sealed class ClaudePage : GhostPage
 {
     readonly Label status = T.L("", 12, T.Sub, x: 24, y: 76, w: 900);
     readonly Label list = T.L("", 13, T.Text, x: 12, y: 12, w: 878, h: 520);
+    readonly Card card = new(24, 104, 902, 572);
     DateTime last = DateTime.MinValue;
 
     public ClaudePage()
@@ -262,9 +343,16 @@ sealed class ClaudePage : GhostPage
         Controls.Add(T.L("// APP · CLAUDE CODE", 10, T.Label, x: 24, y: 16));
         Controls.Add(T.L("CLAUDE", 30, T.Hi, x: 22, y: 30));
         Controls.Add(status);
-        var c = new Card(24, 104, 902, 572);
-        c.Controls.Add(list);
-        Controls.Add(c);
+        card.Controls.Add(list);
+        Controls.Add(card);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        card.Size = new Size(Math.Max(Width, 950) - 48, Math.Max(Height, 700) - 128);
+        list.Size = new Size(card.Width - 24, card.Height - 24);
+        status.Width = card.Width;
     }
 
     public override void RefreshData()
@@ -293,6 +381,7 @@ sealed class TradingPage : GhostPage
 {
     readonly Label status = T.L("", 12, T.Sub, x: 24, y: 76, w: 900);
     readonly Label list = T.L("", 14, T.Text, x: 12, y: 12, w: 878, h: 520);
+    readonly Card card = new(24, 104, 902, 572);
     DateTime last = DateTime.MinValue;
 
     public TradingPage()
@@ -300,9 +389,16 @@ sealed class TradingPage : GhostPage
         Controls.Add(T.L("// APP · TRADINGBUDDY (read only)", 10, T.Label, x: 24, y: 16));
         Controls.Add(T.L("TRADING", 30, T.Hi, x: 22, y: 30));
         Controls.Add(status);
-        var c = new Card(24, 104, 902, 572);
-        c.Controls.Add(list);
-        Controls.Add(c);
+        card.Controls.Add(list);
+        Controls.Add(card);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        card.Size = new Size(Math.Max(Width, 950) - 48, Math.Max(Height, 700) - 128);
+        list.Size = new Size(card.Width - 24, card.Height - 24);
+        status.Width = card.Width;
     }
 
     public override void RefreshData()
@@ -333,14 +429,25 @@ sealed class TradingPage : GhostPage
 
 sealed class InfoPage : GhostPage
 {
+    readonly Card card;
+    readonly Label text;
+
     public InfoPage(string tag, string title, string head, string body, bool warn)
     {
         Controls.Add(T.L(tag, 10, T.Label, x: 24, y: 16));
         Controls.Add(T.L(title, 30, T.Hi, x: 22, y: 30));
-        var c = new Card(24, 470, 902, 150) { Border = warn ? T.Warn : T.Line, BackColor = warn ? Color.FromArgb(14, 9, 3) : T.Panel };
-        c.Controls.Add(T.L(head, 24, warn ? T.Warn : T.Hi, x: 16, y: 16));
-        c.Controls.Add(T.L(body, 12, T.Sub, x: 16, y: 56, w: 860, h: 80));
-        Controls.Add(c);
+        card = new Card(24, 470, 902, 150) { Border = warn ? T.Warn : T.Line, BackColor = warn ? Color.FromArgb(14, 9, 3) : T.Panel };
+        card.Controls.Add(T.L(head, 24, warn ? T.Warn : T.Hi, x: 16, y: 16));
+        card.Controls.Add(text = T.L(body, 12, T.Sub, x: 16, y: 56, w: 860, h: 80));
+        Controls.Add(card);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (card == null) return;
+        card.SetBounds(24, Math.Max(Height, 700) - 230, Math.Max(Width, 950) - 48, 150);
+        text.Width = card.Width - 32;
     }
 }
 
