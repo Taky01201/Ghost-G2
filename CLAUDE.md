@@ -665,3 +665,17 @@ the binary skull faint behind everything, GREY (not green, not white), monospace
   ClaudeApp / TradingApp: status only (full views stay on the glasses). TransferApp: "MODULE NOT LOADED".
 - PhoneViews: TabView, GlassesTab and SettingsTab removed; Documents/ChatGPT/To-do lost their own NavigationStack.
 - Welcome shows RING only with a real number (the glasses don't pass the ring battery; phone-side R1 link unfinished).
+
+### Ghost PC 0.9.0 (2026-11-29 night): REDESIGN (PC), same look as the phone 0.29.0
+- Theme.cs (colours, Cascadia Mono/Consolas, GhostPage = bg + skull bottom right + scanlines, Card, NavItem, dark
+  title bar via DWM), skull = icon-source.png as EmbeddedResource "skull.png".
+- Program.cs MainForm: left menu (≡ collapses it) Home, Documents, ChatGPT, To-do, Claude, Trading, Tailscale,
+  File transfer (SOON), System; node/IP/listening status at the bottom. Pages.cs:
+  Home (lens mirror, pairing code, Tailscale card, updates + CHECK NOW, module tiles, activity log),
+  Tailscale (TailscaleInfo.cs: `tailscale status --json` read only; this node / Ghost server / Tailscale cards;
+  device table with online/offline, Ghost column: PC = answers :7777 (401 ok), iPhone = talked to us <15 s
+  (GhostServer.SeenIps); PING = `tailscale ping -c 1`), Claude (sessions list), Trading (accounts, read only),
+  Documents/ChatGPT/To-do = "LIVES ON YOUR IPHONE", File transfer = MODULE NOT LOADED, System (name, autostart,
+  forget phones, update log, quit, debug).
+- Activity.cs: in-memory log (server start, /pair, /claude/*, /files/list, phones connect/leave, updater lines).
+- Verified on the laptop with screenshots: Home, Tailscale (real tailnet: Boss, iPhone, THE-KING), PING works.

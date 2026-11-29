@@ -133,6 +133,7 @@ static class Updater
     {
         Status = s;
         Log(s);
+        Activity.Add("update: " + s);
     }
 
     static void Log(string s)

@@ -33,7 +33,7 @@ public sealed class GhostConfig
 
 public sealed class GhostState
 {
-    public const string Version = "0.8.0";
+    public const string Version = "0.9.0";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GhostPC");
     static readonly string File = Path.Combine(Dir, "config.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -114,6 +114,10 @@ public sealed class GhostServer
 {
     readonly GhostState state;
     WebApplication? app;
+    /// When each Tailscale address last talked to us (the Tailscale page shows "GhostProject connected").
+    public static readonly ConcurrentDictionary<string, DateTime> SeenIps = new();
+    /// Requests worth a line in the window's log (not the constant /hello, /lens, /trading, /claude/messages polls).
+    static readonly string[] Logged = { "/pair", "/claude/new", "/claude/send", "/files/list", "/claude/sessions" };
 
     public GhostServer(GhostState state) { this.state = state; }
 
@@ -142,7 +146,11 @@ public sealed class GhostServer
                     ctx.Response.StatusCode = 403;
                     return;
                 }
+                var addr = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+                SeenIps[addr] = DateTime.UtcNow;
+                var path = ctx.Request.Path.Value ?? "";
                 await next();
+                if (Logged.Contains(path)) Activity.Add($"{ctx.Request.Method} {path} ← {addr} · {ctx.Response.StatusCode}");
             });
 
             app.MapPost("/pair", async (HttpContext ctx) =>

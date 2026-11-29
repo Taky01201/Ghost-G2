@@ -12,11 +12,13 @@
     <ApplicationIcon>GhostProject.ico</ApplicationIcon>
     <Product>GhostProject</Product>
     <RootNamespace>GhostPC</RootNamespace>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- the binary skull behind the pages (Theme.cs) -->
+    <EmbeddedResource Include="icon-source.png" LogicalName="skull.png" />
   </ItemGroup>
 
 </Project>

@@ -1,7 +1,6 @@
-// Ghost PC: open it, and the Ghost OS app on the iPhone (and so the glasses) can connect to this PC over Tailscale.
-// The window shows the Tailscale address and the pairing code; closing the window keeps Ghost PC in the tray.
-using Microsoft.Win32;
-
+// Ghost PC: open it, and the GhostProject app on the iPhone (and so the glasses) can connect to this PC over Tailscale.
+// Redesign 0.9.0: a dark window with the apps menu on the left (like the phone app), pages on the right.
+// Closing the window keeps Ghost PC in the tray.
 namespace GhostPC;
 
 static class Program
@@ -19,7 +18,8 @@ static class Program
         var state = new GhostState();
         var server = new GhostServer(state);
         server.StartAsync().GetAwaiter().GetResult();
-        Application.Run(new MainForm(state, server));
+        Activity.Add(state.ServerError == null ? $"server listening on :{state.Config.Port}" : "server problem: " + state.ServerError);
+        Application.Run(new MainForm(state));
         server.StopAsync().GetAwaiter().GetResult();
     }
 }
@@ -27,87 +27,140 @@ static class Program
 sealed class MainForm : Form
 {
     readonly GhostState state;
-    readonly GhostServer server;
-    readonly Label address = new() { AutoSize = true, Font = new Font("Segoe UI", 11) };
-    readonly Label code = new() { AutoSize = true, Font = new Font("Consolas", 26, FontStyle.Bold) };
-    readonly Label phones = new() { AutoSize = true, Font = new Font("Segoe UI", 10) };
-    readonly Label error = new() { AutoSize = true, ForeColor = Color.Firebrick, MaximumSize = new Size(420, 0) };
-    readonly TextBox name = new() { Width = 200 };
-    readonly CheckBox autostart = new() { Text = "Start with Windows", AutoSize = true };
-    readonly PictureBox lens = new() { Width = 576, Height = 288, BackColor = Color.Black, Margin = new Padding(0, 8, 0, 0) };
-    readonly Label lensInfo = new() { AutoSize = true, ForeColor = Color.Gray };
-    readonly Label update = new() { AutoSize = true, ForeColor = Color.Gray, MaximumSize = new Size(420, 0), Margin = new Padding(0, 12, 0, 0) };
-    DateTime lensShown;
+    readonly Panel side = new() { Dock = DockStyle.Left, Width = 230, BackColor = T.Side };
+    readonly Panel content = new() { Dock = DockStyle.Fill, BackColor = T.Bg };
+    readonly List<(NavItem item, GhostPage page)> apps = new();
+    readonly Label sideStatus = T.L("", 10, T.Label, w: 210, h: 48);
+    readonly Label brand = T.L("GHOST_OS█", 24, T.Hi, x: 62, y: 16);
     readonly NotifyIcon tray = new() { Icon = AppIcon, Text = "GhostProject", Visible = true };
     static readonly Icon AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+    GhostPage? current;
     bool quitting;
+    readonly Dictionary<string, bool> wasConnected = new();
 
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
-    public MainForm(GhostState state, GhostServer server)
+    public MainForm(GhostState state)
     {
         this.state = state;
-        this.server = server;
-        Text = $"GhostProject {GhostState.Version}";
+        Text = $"GhostProject // PC node · v{GhostState.Version}";
         Icon = AppIcon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(16);
+        ClientSize = new Size(1180, 700);
+        BackColor = T.Bg;
+        StartPosition = FormStartPosition.CenterScreen;
 
-        var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        panel.Controls.Add(new Label { Text = "GhostProject", AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) });
-        panel.Controls.Add(lens);        // what the glasses show right now (sent by the phone)
-        panel.Controls.Add(lensInfo);
-        panel.Controls.Add(address);
-        panel.Controls.Add(new Label { Text = "Pairing code (iPhone: Ghost OS → Settings → Computers):", AutoSize = true, Margin = new Padding(0, 12, 0, 0) });
-        panel.Controls.Add(code);
-        panel.Controls.Add(phones);
-        var nameRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
-        nameRow.Controls.Add(new Label { Text = "Name on the glasses:", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
-        name.Text = state.Config.Name;
-        name.Leave += (_, _) => SaveName();
-        name.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) SaveName(); };
-        nameRow.Controls.Add(name);
-        panel.Controls.Add(nameRow);
-        autostart.Checked = Registry.CurrentUser.OpenSubKey(RunKey)?.GetValue("GhostPC") != null;
-        if (autostart.Checked) SetAutostart(true);   // the exe was renamed to GhostProject.exe: refresh the path
-        autostart.CheckedChanged += (_, _) => SetAutostart(autostart.Checked);
-        panel.Controls.Add(autostart);
-        var forget = new Button { Text = "Forget all phones", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
-        forget.Click += (_, _) =>
+        Controls.Add(content);
+        Controls.Add(side);
+        side.Paint += (_, e) => { using var p = new Pen(T.Line); e.Graphics.DrawLine(p, side.Width - 1, 0, side.Width - 1, side.Height); };
+
+        var burger = T.B("≡", 14, 14, 38, 38);
+        burger.Font = T.F(20);
+        burger.Click += (_, _) => Collapse(side.Width > 100);
+        side.Controls.Add(burger);
+        side.Controls.Add(brand);
+        side.Controls.Add(new Panel { Location = new Point(0, 64), Size = new Size(230, 1), BackColor = T.Line2 });
+
+        var tailscale = new TailscalePage(state);
+        Add("⌂", "Home", new HomePage(state, () => Open(tailscale)));
+        Add("▤", "Documents", new InfoPage("// APP · DOCUMENTS", "DOCUMENTS", "LIVES ON YOUR IPHONE",
+            "Your documents are kept on the iPhone and read on the glasses (Apps → Documents). Add them in the phone app.\n" +
+            "A PC view (sync over Tailscale) can come later.", false));
+        Add("▭", "ChatGPT", new InfoPage("// APP · CHATGPT", "CHATGPT", "LIVES ON YOUR IPHONE",
+            "Chats with ChatGPT (text, photos, files) are kept on the iPhone and shown on the glasses.\nA PC view can come later.", false));
+        Add("√", "To-do", new InfoPage("// APP · TO-DO", "TO-DO", "LIVES ON YOUR IPHONE",
+            "The to-do list is kept on the iPhone and the glasses (Apps → To-do; Ghost can add to it).\nA PC view can come later.", false));
+        Add(">_", "Claude", new ClaudePage());
+        Add("↗", "Trading", new TradingPage());
+        Add("⋮", "Tailscale", tailscale);
+        var transfer = Add("⇅", "File transfer", new InfoPage("// APP 07", "FILE TRANSFER", "MODULE NOT LOADED",
+            "error 0x404: file_transfer: not built yet\nComing later: phone ⇄ laptop ⇄ home PC, over Tailscale.\n[░░░░░░░░░░░░░░░░] 0%█", true));
+        transfer.Soon = true;
+        var system = Add("⚙", "System", new SystemPage(state, Quit));
+
+        int y = 76;
+        foreach (var (item, _) in apps)
         {
-            foreach (var d in state.Config.Devices.ToList()) state.Forget(d.Name);
-            Refresh();
-        };
-        panel.Controls.Add(forget);
-        panel.Controls.Add(update);   // self-update from GitHub (Updater.cs)
-        var check = new Button { Text = "Check for updates now", AutoSize = true };
-        check.Click += (_, _) => Updater.CheckNow();
-        panel.Controls.Add(check);
-        panel.Controls.Add(error);
-        Controls.Add(panel);
+            if (item == system) continue;
+            item.Location = new Point(0, y);
+            y += 42;
+        }
+        system.Location = new Point(0, ClientSize.Height - 100);
+        sideStatus.Location = new Point(14, ClientSize.Height - 54);
+        side.Controls.Add(new Panel { Location = new Point(0, ClientSize.Height - 104), Size = new Size(230, 1), BackColor = T.Line2 });
+        side.Controls.Add(sideStatus);
 
         tray.DoubleClick += (_, _) => ShowWindow();
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open GhostProject", null, (_, _) => ShowWindow());
-        menu.Items.Add("Quit", null, (_, _) => { quitting = true; Close(); });
+        menu.Items.Add("Quit", null, (_, _) => Quit());
         tray.ContextMenuStrip = menu;
 
-        var timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += (_, _) => Refresh();
+        Open(apps[0].page);
+        var timer = new System.Windows.Forms.Timer { Interval = 500 };
+        timer.Tick += (_, _) => Tick();
         timer.Start();
-        Refresh();
-        Updater.Start(() => BeginInvoke(() => { quitting = true; Close(); }));
+        Updater.Start(() => BeginInvoke(Quit));
     }
 
-    void SaveName()
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var n = name.Text.Trim();
-        if (n.Length == 0 || n == state.Config.Name) return;
-        state.Config.Name = n;
-        state.Save();
+        base.OnHandleCreated(e);
+        T.DarkTitleBar(Handle);
+    }
+
+    NavItem Add(string glyph, string name, GhostPage page)
+    {
+        var item = new NavItem { Text = name, Glyph = glyph, Width = 230 };
+        item.Click += (_, _) => Open(page);
+        side.Controls.Add(item);
+        apps.Add((item, page));
+        return item;
+    }
+
+    void Open(GhostPage page)
+    {
+        if (current == page) return;
+        content.Controls.Clear();
+        content.Controls.Add(page);
+        current = page;
+        foreach (var (item, p) in apps) { item.Selected = p == page; item.Invalidate(); }
+        page.RefreshData();
+    }
+
+    void Collapse(bool collapse)
+    {
+        side.Width = collapse ? 66 : 230;
+        brand.Visible = !collapse;
+        sideStatus.Visible = !collapse;
+        foreach (var (item, _) in apps) item.Width = side.Width;
+        side.Invalidate();
+    }
+
+    void Tick()
+    {
+        current?.RefreshData();
+        var now = DateTime.UtcNow;
+        foreach (var d in state.Config.Devices)   // phones coming and going → the activity log
+        {
+            bool on = state.LastSeen.TryGetValue(d.Name, out var t) && now - t < TimeSpan.FromSeconds(10);
+            if (wasConnected.TryGetValue(d.Name, out var was) && was != on) Activity.Add($"{d.Name} {(on ? "connected" : "went away")}");
+            wasConnected[d.Name] = on;
+        }
+        int online = wasConnected.Values.Count(v => v);
+        var ip = GhostState.TailscaleAddress();
+        sideStatus.Text = $"NODE {state.Config.Name.ToUpperInvariant()}\n{ip ?? "no tailscale"}:{state.Config.Port}\n" +
+                          (state.ServerError == null ? $"● LISTENING · {online} phone{(online == 1 ? "" : "s")}" : "○ SERVER DOWN");
+        sideStatus.ForeColor = state.ServerError == null && ip != null ? T.Label : T.Warn;
+        foreach (var (item, page) in apps)
+        {
+            string badge = page switch
+            {
+                TradingPage => TradingModule.Status() == "live" ? "LIVE" : "",
+                TailscalePage => ip != null ? "UP" : "OFF",
+                _ => "",
+            };
+            if (badge != item.Badge) { item.Badge = badge; item.Invalidate(); }
+        }
     }
 
     void ShowWindow()
@@ -117,9 +170,15 @@ sealed class MainForm : Form
         Activate();
     }
 
+    void Quit()
+    {
+        quitting = true;
+        Close();
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // The X keeps Ghost PC running in the tray (the glasses stay connected). Quit = tray menu.
+        // The X keeps Ghost PC running in the tray (the glasses stay connected). Quit = tray menu or System.
         if (!quitting && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -129,39 +188,5 @@ sealed class MainForm : Form
         }
         tray.Visible = false;
         base.OnFormClosing(e);
-    }
-
-    new void Refresh()
-    {
-        if (LensFrame.Updated != lensShown)
-        {
-            lensShown = LensFrame.Updated;
-            var old = lens.Image;
-            lens.Image = LensFrame.Render();
-            old?.Dispose();
-        }
-        lensInfo.Text = lensShown == default ? "Glasses preview: nothing received yet (Ghost OS sends it while connected)."
-            : $"Glasses preview from {LensFrame.From}, {lensShown:HH:mm:ss}";
-        var ts = GhostState.TailscaleAddress();
-        address.Text = ts != null
-            ? $"Tailscale address: {ts}   (port {state.Config.Port})"
-            : "Tailscale is not running on this PC. Install / log in at tailscale.com.";
-        code.Text = state.PairingCode;
-        var now = DateTime.UtcNow;
-        phones.Text = state.Config.Devices.Count == 0
-            ? "No phone paired yet."
-            : string.Join("\n", state.Config.Devices.Select(d =>
-                d.Name + ": " + (state.LastSeen.TryGetValue(d.Name, out var t) && now - t < TimeSpan.FromSeconds(10)
-                    ? "CONNECTED"
-                    : "paired, not connected")));
-        update.Text = Updater.Status;
-        error.Text = state.ServerError != null ? "Server problem: " + state.ServerError : "";
-    }
-
-    static void SetAutostart(bool on)
-    {
-        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) key.SetValue("GhostPC", $"\"{Application.ExecutablePath}\"");
-        else key.DeleteValue("GhostPC", false);
     }
 }
