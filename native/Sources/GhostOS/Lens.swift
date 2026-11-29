@@ -413,7 +413,9 @@ final class Lens {
         let step = nav.steps[safe: nav.stepIndex]
         let turn: NavTurn = nav.arrived ? .arrive : step?.turn ?? .straight
         var near: String
-        if nav.arrived {
+        if nav.rerouting {
+            near = "NEW ROUTE...\n" + Glyph.fit(nav.destination?.name ?? "", 260)
+        } else if nav.arrived {
             near = "ARRIVED\n" + Glyph.fit(nav.destination?.name ?? "", 260)
         } else if let s = step {
             near = Glyph.fit(s.big ?? nav.distanceToStep.map(Self.meters) ?? "", 260) + "\n" + Glyph.fit(s.street, 260)

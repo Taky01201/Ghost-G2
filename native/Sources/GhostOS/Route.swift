@@ -140,6 +140,10 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private var lastDraw = Date.distantPast
     private var nearBoard = false
+    /// Off the route → a new route from where you are (walk / car / bike; not BKK).
+    @Published private(set) var rerouting = false
+    private var offSince: Date?
+    private var lastReroute = Date.distantPast
 
     private func moved(to l: CLLocation) {
         location = l
@@ -164,9 +168,65 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             nearBoard = false
             advanced = true
         }
+        checkOffRoute(l)
         if advanced || arrived || Date().timeIntervalSince(lastDraw) > 2 {
             lastDraw = Date()
             onChange()
+        }
+    }
+
+    /// How far you are from the route line (metres).
+    private func offRouteDistance(_ l: CLLocation) -> Double {
+        guard path.count > 1 else { return 0 }
+        let c = l.coordinate
+        let k = cos(c.latitude * .pi / 180)
+        func xy(_ p: CLLocationCoordinate2D) -> (Double, Double) {
+            ((p.longitude - c.longitude) * 111_320 * k, (p.latitude - c.latitude) * 110_540)
+        }
+        var best = Double.greatestFiniteMagnitude
+        var a = xy(path[0])
+        for p in path.dropFirst() {
+            let b = xy(p)
+            let dx = b.0 - a.0, dy = b.1 - a.1
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, -(a.0 * dx + a.1 * dy) / len2)) : 0
+            let px = a.0 + t * dx, py = a.1 + t * dy
+            best = min(best, (px * px + py * py).squareRoot())
+            a = b
+        }
+        return best
+    }
+
+    /// Off the line for 6 s (and not just a bad GPS fix) → plan again from here, at most every 20 s.
+    private func checkOffRoute(_ l: CLLocation) {
+        guard running, !arrived, !rerouting, mode != .transit, let dest = destination,
+              l.horizontalAccuracy >= 0, l.horizontalAccuracy < 65 else { return }
+        let limit = min(100, max(mode == .drive ? 50 : 35, l.horizontalAccuracy * 1.5))
+        guard offRouteDistance(l) > limit else { offSince = nil; return }
+        if offSince == nil { offSince = Date() }
+        guard let since = offSince, Date().timeIntervalSince(since) > 6, Date().timeIntervalSince(lastReroute) > 20 else { return }
+        offSince = nil
+        lastReroute = Date()
+        rerouting = true
+        log("route: off the route (\(Int(offRouteDistance(l))) m), planning again")
+        onChange()
+        let m = mode
+        Task {
+            var c: RouteCandidate?
+            if m == .bike {
+                await planTransit(to: dest, bike: true)
+                c = options.first
+            } else {
+                c = await appleCandidates(to: dest, drive: m == .drive, extras: false).first
+            }
+            rerouting = false
+            if let c, running {
+                start(c, to: dest, rerouted: true)
+                log("route: new route, \(c.summary)")
+            } else {
+                log("route: replanning failed: \(error ?? "no route")")
+                onChange()
+            }
         }
     }
 
@@ -225,7 +285,8 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// Ways to `p` (walk / car). No via pins: up to 3 alternatives. Via pins: one route through them (part by part).
     /// `origin` nil = from where you are now (the phone's location).
-    func appleCandidates(to p: RoutePlace, via: [CLLocationCoordinate2D] = [], drive: Bool, origin: RoutePlace? = nil) async -> [RouteCandidate] {
+    func appleCandidates(to p: RoutePlace, via: [CLLocationCoordinate2D] = [], drive: Bool, origin: RoutePlace? = nil,
+                         extras: Bool = true) async -> [RouteCandidate] {
         let src: MKMapItem = origin.map { MKMapItem(placemark: MKPlacemark(coordinate: $0.coordinate)) } ?? .forCurrentLocation()
         error = nil
         busy = true
@@ -249,7 +310,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                 // Apple often gives only one (walking especially): make alternatives through a point left / right of
                 // the middle of the trip; keep the ones that are really different and not much longer.
                 // WALK only: for a car, a forced point beside the road made detours off the motorway and turn-backs.
-                if list.count < 3, !drive, best.polyline.pointCount > 1 {
+                if extras, list.count < 3, !drive, best.polyline.pointCount > 1 {
                     let a = best.polyline.points()[0].coordinate
                     let mid = CLLocationCoordinate2D(latitude: (a.latitude + p.lat) / 2, longitude: (a.longitude + p.lon) / 2)
                     let off = min(3000, max(250, best.distance * 0.18))
@@ -562,7 +623,8 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: running
 
-    func start(_ c: RouteCandidate, to p: RoutePlace) {
+    /// `rerouted`: a new route for the same trip (keeps the streets already downloaded).
+    func start(_ c: RouteCandidate, to p: RoutePlace, rerouted: Bool = false) {
         mode = c.mode
         destination = p
         steps = c.steps
@@ -578,10 +640,11 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
         }
         if path.count > 1 { heading = Self.bearing(path[0], path[min(path.count - 1, 3)]) }
-        remember(p)
+        if !rerouted { remember(p) }
         mapAt = nil
         routeSerial += 1
-        streets = []
+        offSince = nil
+        if !rerouted { streets = []; streetIDs = [] }
         streetsDone = []
         streetsTried = .distantPast
         startLocation()
@@ -590,6 +653,8 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func stop() {
+        rerouting = false
+        offSince = nil
         steps = []
         path = []
         arrival = nil
@@ -602,6 +667,7 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
     // MARK: streets for the minimap (OpenStreetMap through the public Overpass API; only your position is sent)
 
     private struct Street { var pts: [CLLocationCoordinate2D]; var rank: Int }
+    private var streetIDs = Set<Int>()   // OSM way ids already drawn (a new route after a detour reuses them)
     private var streets: [Street] = []
     private var routeSerial = 0
     private var streetsRoute = -1
@@ -660,7 +726,9 @@ final class Navigator: NSObject, ObservableObject, CLLocationManagerDelegate {
                         let new: [Street] = els.compactMap { e in
                             let hw = (e["tags"] as? [String: Any])?["highway"] as? String ?? ""
                             let pts = (e["geometry"] as? [[String: Any]] ?? []).map { CLLocationCoordinate2D(latitude: Self.num($0["lat"]), longitude: Self.num($0["lon"])) }
-                            guard pts.count > 1 else { return nil }
+                            let id = (e["id"] as? NSNumber)?.intValue ?? -1
+                            guard pts.count > 1, id < 0 || !streetIDs.contains(id) else { return nil }
+                            if id >= 0 { streetIDs.insert(id) }
                             let rank: Int
                             switch hw {
                             case "motorway", "trunk", "primary", "motorway_link", "trunk_link", "primary_link": rank = 3

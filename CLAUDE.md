@@ -620,3 +620,12 @@ Taki: "set from where to where; from = my current location automatically, but I 
 - `Navigator.appleCandidates(..., origin:)` and `planTransit(..., origin:)` (nil = current location; BKK fromPlace
   uses the place name + coordinate). Glasses-side planning still always starts from the current location.
 - Starting a route from another place: the lens still guides from the real GPS position (card says so).
+
+### 0.28.1 (2026-11-29): automatic new route when off the route
+Taki tested routes outside: "really helpful… map, timing, refresh, everything was perfect". Only problem: leaving the
+route froze the turn and nothing recalculated.
+- `checkOffRoute` (Route.swift): distance to the route line; > 35 m walk / 50 m car (or 1.5x GPS accuracy, max 100 m,
+  fixes worse than 65 m ignored) for 6 s → new route from here (Apple for walk/car, BKK planner for bike), at most
+  every 20 s. Lens shows "NEW ROUTE..." meanwhile. Not for BKK trips. Via pins are dropped on a new route.
+  Streets already downloaded are kept (OSM way ids deduped). Logged as "route: off the route / new route".
+- SETUP.md (repo root): how to set up another Windows PC (Ghost PC, optional iPhone build, updating with git pull).
