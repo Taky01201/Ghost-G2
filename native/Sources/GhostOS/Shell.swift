@@ -3,7 +3,7 @@
 import SwiftUI
 
 enum GhostApp: String, CaseIterable, Identifiable {
-    case home, documents, chatgpt, todo, route, claude, trading, transfer, system
+    case home, documents, chatgpt, todo, timer, alarms, route, claude, trading, transfer, system
     var id: String { rawValue }
 
     var title: String {
@@ -12,6 +12,8 @@ enum GhostApp: String, CaseIterable, Identifiable {
         case .documents: "DOCUMENTS"
         case .chatgpt: "CHATGPT"
         case .todo: "TO-DO"
+        case .timer: "TIMER"
+        case .alarms: "REMINDERS"
         case .route: "ROUTE"
         case .claude: "CLAUDE"
         case .trading: "TRADING"
@@ -26,6 +28,8 @@ enum GhostApp: String, CaseIterable, Identifiable {
         case .documents: "Documents"
         case .chatgpt: "ChatGPT"
         case .todo: "To-do"
+        case .timer: "Timer"
+        case .alarms: "Reminders"
         case .route: "Route"
         case .claude: "Claude"
         case .trading: "Trading"
@@ -40,6 +44,8 @@ enum GhostApp: String, CaseIterable, Identifiable {
         case .documents: "doc.text"
         case .chatgpt: "bubble.left"
         case .todo: "checklist"
+        case .timer: "timer"
+        case .alarms: "alarm"
         case .route: "map"
         case .claude: "terminal"
         case .trading: "chart.line.uptrend.xyaxis"
@@ -99,6 +105,7 @@ struct ContentView: View {
         .tint(Ghost.hi)
         .environmentObject(glasses.library)
         .environmentObject(glasses.todos)
+        .environmentObject(glasses.timers)
         .environmentObject(glasses.computers)
         .sheet(isPresented: $settings) { AppSettings(app: app).environmentObject(glasses).environmentObject(glasses.library) }
         // Typing a prompt for the lens: opens by itself when the glasses ask for text (tap at the end of a Claude chat).
@@ -114,6 +121,8 @@ struct ContentView: View {
         case .documents: DocumentsTab()
         case .chatgpt: ChatsTab()
         case .todo: TodoTab()
+        case .timer: TimerTab()
+        case .alarms: AlarmsTab()
         case .route: RouteTab(nav: glasses.nav)
         case .claude: ClaudeApp()
         case .trading: TradingApp()
@@ -129,6 +138,7 @@ struct GhostMenu: View {
     @EnvironmentObject var glasses: Glasses
     @EnvironmentObject var library: Library
     @EnvironmentObject var todos: Todos
+    @EnvironmentObject var timers: Timers
     @EnvironmentObject var computers: Computers
     @Binding var app: GhostApp
     @Binding var open: Bool
@@ -195,6 +205,10 @@ struct GhostMenu: View {
         case .todo:
             let n = todos.sorted.filter { !$0.done }.count
             if n > 0 { Text("\(n) open").font(Ghost.mono(10)).foregroundStyle(Ghost.label) }
+        case .timer:
+            if let left = timers.timerLeft { Text(Timers.countdown(left)).font(Ghost.mono(10)).foregroundStyle(Ghost.hi) }
+        case .alarms:
+            if let a = timers.alarms.first { Text(Timers.when(a)).font(Ghost.mono(10)).foregroundStyle(Ghost.label) }
         case .claude: if computers.claudeBusy { Text("● busy").font(Ghost.mono(10)).foregroundStyle(Ghost.hi) }
         case .route: if glasses.nav.running { Text("● on").font(Ghost.mono(10)).foregroundStyle(Ghost.hi) }
         case .transfer:

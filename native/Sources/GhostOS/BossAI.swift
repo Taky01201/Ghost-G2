@@ -16,12 +16,16 @@ enum BossAction: Equatable {
     case addTodo(String)
     case completeTodo(String)
     case startRoute(destination: String, mode: String)
+    case setTimer(seconds: Int, label: String)
+    case stopTimer
+    case setAlarm(time: String, date: String?, repeats: String?, label: String)
+    case cancelAlarm(String)
 }
 
 enum BossAI {
     static var tools: [[String: Any]] { [
         fn("open_screen", "Open a Ghost screen on the glasses.",
-           ["screen": ["type": "string", "enum": ["welcome", "apps", "documents", "chatgpt", "pc", "todo", "route", "settings", "glasses_info"]]],
+           ["screen": ["type": "string", "enum": ["welcome", "apps", "documents", "chatgpt", "pc", "todo", "timer", "reminders", "route", "settings", "glasses_info"]]],
            ["screen"]),
         fn("open_document", "Open a document in the reader (use the exact name from the documents list).",
            ["name": ["type": "string"]], ["name"]),
@@ -35,6 +39,20 @@ enum BossAI {
            ["marker": ["type": "string"]], ["marker"]),
         fn("add_todo", "Add an item to Mark's to-do list.", ["text": ["type": "string"]], ["text"]),
         fn("complete_todo", "Mark a to-do item done (text as in the to-do list).", ["text": ["type": "string"]], ["text"]),
+        fn("set_timer", "Start the countdown timer on the glasses (replaces a running one).",
+           ["minutes": ["type": "number", "description": "length in minutes (0.5 = 30 seconds, 90 = 1.5 hours)"],
+            "label": ["type": "string", "description": "optional, e.g. pasta"]],
+           ["minutes"]),
+        fn("stop_timer", "Stop / cancel the running timer.", [:], []),
+        fn("set_reminder", "Set a reminder / alarm at a clock time. At that time the iPhone sends a notification and the glasses show it. "
+           + "Use for \"set an alarm\", \"remind me\", and repeating things (every day, weekdays, every week, every month).",
+           ["time": ["type": "string", "description": "24-hour HH:mm, e.g. 14:00 for 2pm"],
+            "date": ["type": "string", "description": "optional YYYY-MM-DD; leave out for the next time it's that time (today, else tomorrow). For weekly: the first day it rings."],
+            "repeat": ["type": "string", "enum": ["none", "daily", "weekdays", "weekly", "monthly"]],
+            "label": ["type": "string", "description": "what it's for, e.g. Gym"]],
+           ["time"]),
+        fn("cancel_reminder", "Delete a reminder (its label, or its time HH:mm, as in the reminders list).",
+           ["which": ["type": "string"]], ["which"]),
         fn("start_route", "Navigate somewhere on the glasses (search the place near Mark, then route to it).",
            ["destination": ["type": "string", "description": "place name or address, as Mark said it"],
             "mode": ["type": "string", "enum": ["walk", "transit", "bike", "drive"],
@@ -93,6 +111,13 @@ enum BossAI {
                 case "set_setting": if let n = a("name"), let v = a("value") { actions.append(.setSetting(name: n, value: v)) }
                 case "add_todo": if let t = a("text") { actions.append(.addTodo(t)) }
                 case "complete_todo": if let t = a("text") { actions.append(.completeTodo(t)) }
+                case "set_timer":
+                    let m = (args["minutes"] as? Double) ?? (args["minutes"] as? Int).map(Double.init) ?? Double(a("minutes") ?? "")
+                    if let m, m > 0 { actions.append(.setTimer(seconds: Int((m * 60).rounded()), label: a("label") ?? "")) }
+                case "stop_timer": actions.append(.stopTimer)
+                case "set_reminder", "set_alarm":
+                    if let t = a("time") { actions.append(.setAlarm(time: t, date: a("date"), repeats: a("repeat"), label: a("label") ?? "")) }
+                case "cancel_reminder", "cancel_alarm": if let w = a("which") { actions.append(.cancelAlarm(w)) }
                 case "start_route": if let d = a("destination") { actions.append(.startRoute(destination: d, mode: a("mode") ?? "walk")) }
                 default: break
                 }

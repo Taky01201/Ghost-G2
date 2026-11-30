@@ -29,6 +29,8 @@ final class Lens {
         case folders(String, String), claudeStart(String, String)
         /// To-do list; Route: start (recent + new), search results, how to go, BKK trip options, the running route.
         case todo, route, routeResults, routeMode, transitOptions, nav
+        /// Timer and alarms (Timers.swift).
+        case timer, alarms
 
         var key: String {
             switch self {
@@ -40,6 +42,8 @@ final class Lens {
             case .chats: "chats"
             case .pcs: "pcs"
             case .todo: "todo"
+            case .timer: "timer"
+            case .alarms: "alarms"
             case .route: "route"
             case .routeResults: "routeResults"
             case .routeMode: "routeMode"
@@ -114,6 +118,7 @@ final class Lens {
 
     private func layoutFor(_ s: Screen) -> Layout {
         if asleep { return .off }   // sleep mode: its own page (closing the old one erases the frame)
+        if alert != nil { return .full }   // a timer / alarm rang: full screen until tapped away
         // writing (keyboard / voice) for anything but the Ghost pop-up uses the full text screen
         if let c = glasses.compose, !c.boss { return .full }
         return switch s {
@@ -278,6 +283,16 @@ final class Lens {
         default: return
         }
 
+        // A timer / alarm is ringing: any tap or swipe = OK (the screen under it comes back).
+        if alert != nil {
+            if ["select", "back", "down", "up"].contains(action) {
+                alert = nil
+                lastTouch = Date()
+                refresh()
+            }
+            return
+        }
+
         // TRIPLE TAP = the boss AI (0.19.0). The glasses report 3 fast taps as tap + double tap (either order). No delay
         // is added to taps: Ghost remembers the state before each tap and, if the partner tap comes within 0.6 s,
         // undoes the first one and opens the boss panel.
@@ -319,6 +334,10 @@ final class Lens {
             if action == "down" || action == "up" { tradingPage = tradingPage == 0 ? 1 : 0; render() }
         case .reader, .convo, .claude:
             textAction(action)
+        case .timer where action == "hold":
+            startTargetCompose(.voice, title: "TIMER", timer: true)
+        case .alarms where action == "hold":
+            startTargetCompose(.voice, title: "REMINDER", alarm: true)
         case .todo where action == "hold":
             startTargetCompose(.voice, title: "TO-DO", todo: true)
         case .route where action == "hold":
@@ -333,8 +352,9 @@ final class Lens {
     // MARK: to-do / route
 
     /// Write a to-do or a destination: glasses keyboard (with TYPE ON PHONE) or voice (release = done).
-    private func startTargetCompose(_ mode: Compose.Mode, title: String, todo: Bool = false, route: Bool = false) {
-        glasses.compose = Compose(title: title, mode: mode, pc: "", session: "", todo: todo, route: route)
+    private func startTargetCompose(_ mode: Compose.Mode, title: String, todo: Bool = false, route: Bool = false,
+                                    timer: Bool = false, alarm: Bool = false) {
+        glasses.compose = Compose(title: title, mode: mode, pc: "", session: "", todo: todo, route: route, timer: timer, alarm: alarm)
         kbGroup = nil
         kbSel = 0
         if mode == .voice { glasses.startListening() }
@@ -379,6 +399,21 @@ final class Lens {
             refresh()
         default: break
         }
+    }
+
+    func timersChanged() {
+        guard active else { return }
+        switch screen { case .timer, .alarms, .welcome: render(); default: break }
+    }
+
+    /// A timer / alarm rang: wake the lens and show it full screen (tap = OK). Several at once are listed together.
+    private var alert: (title: String, lines: [String])?
+    func ring(_ title: String, _ text: String) {
+        guard active else { return }
+        if let a = alert { alert = (a.title, a.lines + [title + ": " + text]) } else { alert = (title, [text]) }
+        asleep = false
+        lastTouch = Date()
+        refresh()
     }
 
     func todosChanged() {
@@ -458,6 +493,8 @@ final class Lens {
                 ListItem(label: "Documents") { [unowned self] in push(.docs) },
                 ListItem(label: "ChatGPT") { [unowned self] in push(.chats) },
                 ListItem(label: "To-do") { [unowned self] in push(.todo) },
+                ListItem(label: "Timer") { [unowned self] in push(.timer) },
+                ListItem(label: "Reminders") { [unowned self] in push(.alarms) },
                 ListItem(label: "Route") { [unowned self] in push(.route) },
                 ListItem(label: "PC") { [unowned self] in push(.pcs) },
                 ListItem(label: "Settings") { [unowned self] in push(.settings) },
@@ -493,6 +530,33 @@ final class Lens {
                 out.append(ListItem(label: "CLEAR DONE") { [unowned self] in todos.clearDone(); sel[Screen.todo.key] = 0; render() })
             }
             if todos.items.isEmpty { out.append(ListItem(label: "(nothing to do · hold: add by voice)") {}) }
+            return out
+        case .timer:
+            let timers = glasses.timers
+            var out: [ListItem] = []
+            if let t = timers.timer, let left = timers.timerLeft {
+                out.append(ListItem(label: "T-" + Timers.countdown(left) + "   " + Timers.timerName(t)) {})
+                out.append(ListItem(label: "STOP TIMER") { [unowned self] in timers.stopTimer(); sel[Screen.timer.key] = 0; render() })
+            }
+            for m in [1, 5, 10, 15, 20, 25, 30, 45, 60, 90] {
+                out.append(ListItem(label: "START \(m) MIN") { [unowned self] in
+                    timers.startTimer(seconds: m * 60)
+                    sel[Screen.timer.key] = 0
+                    render()
+                })
+            }
+            out.append(ListItem(label: "(hold: say a length, e.g. 25 minutes)") {})
+            return out
+        case .alarms:
+            let timers = glasses.timers
+            var out = [ListItem(label: "+ ADD (e.g. 14:00 gym every day)") { [unowned self] in startTargetCompose(.glasses, title: "REMINDER", alarm: true) }]
+            out += timers.alarms.map { a in
+                ListItem(label: Timers.when(a) + "   " + (a.label.isEmpty ? "REMINDER" : a.label.uppercased()) + "   (tap: delete)") { [unowned self] in
+                    timers.removeAlarm(a.id)
+                    render()
+                }
+            }
+            if timers.alarms.isEmpty { out.append(ListItem(label: "(none · hold: say 2pm gym every day)") {}) }
             return out
         case .route:
             let nav = glasses.nav
@@ -1053,6 +1117,9 @@ final class Lens {
         }
         out.append("ChatGPT chats: " + library.convos.prefix(20).map(\.title).joined(separator: " | "))
         let todos = glasses.todos.sorted
+        let timers = glasses.timers
+        out.append("Timer: " + (timers.timer.map { t in Timers.countdown(timers.timerLeft ?? 0) + " left of " + Timers.timerName(t) } ?? "none"))
+        out.append("Reminders: " + (timers.alarms.isEmpty ? "none" : timers.alarms.map(Timers.describe).joined(separator: " | ")))
         out.append("To-do list: " + (todos.isEmpty ? "(empty)" : todos.map { ($0.done ? "[done] " : "") + $0.text }.joined(separator: " | ")))
         let nav = glasses.nav
         if nav.running, let d = nav.destination {
@@ -1104,6 +1171,8 @@ final class Lens {
             case "settings": stack = [.welcome, .apps, .settings]
             case "glasses_info": stack = [.welcome, .apps, .settings, .glassesInfo]
             case "todo": stack = [.welcome, .apps, .todo]
+            case "timer": stack = [.welcome, .apps, .timer]
+            case "alarms", "reminders": stack = [.welcome, .apps, .alarms]
             case "route": stack = [.welcome, .apps, .route]
             default: stack = [.welcome]
             }
@@ -1126,6 +1195,19 @@ final class Lens {
         case let .addTodo(t):
             glasses.todos.add(t)
             stack = [.welcome, .apps, .todo]
+        case let .setTimer(s, label):
+            glasses.timers.startTimer(seconds: s, label: label)
+            sel[Screen.timer.key] = 0
+            stack = [.welcome, .apps, .timer]
+        case .stopTimer:
+            glasses.timers.stopTimer()
+            stack = [.welcome, .apps, .timer]
+        case let .setAlarm(time, date, repeats, label):
+            glasses.timers.addReminder(time: time, date: date, repeats: repeats, label: label)
+            stack = [.welcome, .apps, .alarms]
+        case let .cancelAlarm(w):
+            glasses.timers.cancelAlarm(matching: w)
+            stack = [.welcome, .apps, .alarms]
         case let .completeTodo(t):
             glasses.todos.complete(matching: t)
             stack = [.welcome, .apps, .todo]
@@ -1277,10 +1359,10 @@ final class Lens {
             glasses.startListening()
         case "release":
             glasses.stopListening()
-            if c.boss || c.todo || c.route {
+            if c.boss || c.todo || c.route || c.timer || c.alarm {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 1_200_000_000)   // let the final words arrive
-                    guard let self, let now = self.glasses.compose, now.boss || now.todo || now.route, !now.listening else { return }
+                    guard let self, let now = self.glasses.compose, now.boss || now.todo || now.route || now.timer || now.alarm, !now.listening else { return }
                     self.sendCompose()
                 }
             }
@@ -1301,6 +1383,16 @@ final class Lens {
         guard !text.isEmpty else { return }
         glasses.cancelCompose()
         if c.boss { askBoss(text); return }
+        if c.timer {
+            if let s = Timers.parseDuration(text) { glasses.timers.startTimer(seconds: s); sel[Screen.timer.key] = 0; render() }
+            else { ring("TIMER", "Didn't get a length: \"\(text)\". Say e.g. 25 minutes.") }
+            return
+        }
+        if c.alarm {
+            if let p = Timers.parseAlarm(text) { glasses.timers.addAlarm(hour: p.hour, minute: p.minute, label: p.label, repeats: p.repeats, day: p.day); render() }
+            else { ring("REMINDER", "Didn't get a time: \"\(text)\". Say e.g. 2pm gym or 7:00 run every day.") }
+            return
+        }
         if c.todo {
             glasses.todos.add(text)
             render()
@@ -1423,16 +1515,24 @@ final class Lens {
         guard active else { return }
         refreshWeather()
         let off = glasses.displayOff
-        // only the Welcome screen goes to sleep; inside any app the lens stays on (Taki, 2026-11-28)
-        let reading = screen != .welcome || menu != nil || bossPanel != nil
+        // only the Welcome screen goes to sleep; inside any app the lens stays on (Taki, 2026-11-28).
+        // Timer / Reminders may sleep too (0.31.0): the countdown shows under the sleep clock.
+        let sleepy = screen == .welcome || screen == .timer || screen == .alarms
+        let reading = !sleepy || menu != nil || bossPanel != nil || alert != nil
         if off > 0, !asleep, !switching, !reading, glasses.compose == nil, Date().timeIntervalSince(lastTouch) > Double(off) {
             asleep = true
             glasses.note("lens: sleep mode after \(off) s")
             refresh()
             return
         }
-        if asleep {   // sleep mode: only the clock changes, once a minute
-            if Self.clock() != shownMinute { render() }
+        let counting = glasses.timers.timer != nil
+        if asleep {   // sleep mode: only the clock changes, once a minute (+ the timer every second while it runs)
+            if Self.clock() != shownMinute || counting { render() }
+            return
+        }
+        if counting, alert == nil, menu == nil, bossPanel == nil, glasses.compose == nil,
+           screen == .welcome || screen == .timer {   // the countdown: a text update per second
+            render()
             return
         }
         if Self.clock() != shownMinute {   // once a minute (each clock picture takes ~1-3 s)
@@ -1504,6 +1604,19 @@ final class Lens {
         // Display off (0.26.2): the SAME page with empty boxes and black pictures. A separate empty page made the G2
         // close Ghost's page (system_exit), and then touches went to the glasses' system: only the phone could wake it.
         let base = baseElements()
+        if let a = alert, layout == .full {
+            let clock = Self.clock()
+            var lines = [""]
+            for l in a.lines { lines += Glyph.wrap(l, maxW: Self.fullWrapW) }
+            lines = Array(lines.prefix(Self.fullLines - 2)) + ["", "TAP: OK"]
+            return base.map { el in
+                switch el.id {
+                case "head": return el.withText(Glyph.spread(a.title, clock, Self.fullWrapW))
+                case "text": return el.withText(lines.joined(separator: "\n"))
+                default: return el
+                }
+            }
+        }
         guard !overlayOff, bossPanel != nil || glasses.compose?.boss == true else { return base }
         let clock = Self.clock()
         return base.map { el in
@@ -1530,7 +1643,10 @@ final class Lens {
         case .reading: return readingElements(clock: clock)
         // SLEEP MODE (0.26.4, Taki chose it): only a small clock in the top right corner. The visible clock keeps the
         // page "not empty" (a fully empty page made the G2 close Ghost: system_exit). Updated once a minute (text only).
-        case .off: return [.text("sleep", 488, 4, 88, 40, clock)]
+        // 0.31.0: a running timer counts down under the clock ("T-19:42"), a text update per second.
+        case .off:
+            let t = glasses.timers.timerLeft.map { "\n" + "T-" + Timers.countdown($0) } ?? ""
+            return [.text("sleep", 472, 4, 104, 72, clock + t)]
         case .nav: return navElements(clock: clock)
         }
     }
@@ -1828,7 +1944,11 @@ final class Lens {
                 let left = Glyph.fit(i < events.count ? events[i] : "", Self.homeWrapW - 236)
                 return Glyph.spread(left.isEmpty ? " " : left, right[i], Self.homeWrapW)
             }
-            body += ["", "▼ APPS"]
+            // line 4: the running timer and the next alarm (0.31.0)
+            let timers = glasses.timers
+            let tLine = timers.timerLeft.map { "TIMER " + Timers.countdown($0) } ?? ""
+            let aLine = timers.alarms.first.map { Glyph.fit("NEXT " + Timers.when($0) + " " + $0.label.uppercased(), 300) } ?? ""
+            body += [tLine.isEmpty && aLine.isEmpty ? "" : Glyph.spread(tLine.isEmpty ? " " : tLine, aLine, Self.homeWrapW), "▼ APPS"]
         case let .pc(id) where glasses.computers.online[id] != true:
             let name = glasses.computers.computer(id)?.name.uppercased() ?? "PC"
             body = [

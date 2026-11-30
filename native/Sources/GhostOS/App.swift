@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Shown on the lens ("GHOST 0.2.0"), in the phone title and in the log, so Taki can see an update arrived.
 /// Bump on every install.
-let ghostVersion = "0.30.0"
+let ghostVersion = "0.31.0"
 
 @main
 struct GhostOSApp: App {
@@ -33,6 +33,8 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
     /// The next events from the iPhone's calendars (Welcome screen).
     let calendar = CalendarFeed()
     let todos = Todos()
+    /// The timer and the alarms (Timers.swift).
+    let timers = Timers()
     let nav = Navigator()
     /// A prompt being written for the lens (voice or phone keyboard); see Compose.swift.
     @Published var compose: Compose? {
@@ -93,6 +95,12 @@ final class Glasses: NSObject, ObservableObject, MentraBluetoothSDKDelegate {
         computers.onChange = { [weak self] in self?.lens.computersChanged() }
         calendar.onChange = { [weak self] in self?.lens.computersChanged() }
         todos.onChange = { [weak self] in self?.lens.todosChanged(); self?.scheduleSync() }
+        timers.onChange = { [weak self] in self?.lens.timersChanged() }
+        library.runTool = { [weak self] name, args in self?.timers.runTool(name, args) ?? "not available" }
+        timers.onRing = { [weak self] title, text in
+            self?.note("rang: \(title) \(text)")
+            self?.lens.ring(title, text)
+        }
         computers.runCommand = { [weak self] cmd in await self?.runPcCommand(cmd) }
         computers.wantsState = { [weak self] in self?.scheduleSync() }
         nav.onChange = { [weak self] in self?.lens.navChanged() }

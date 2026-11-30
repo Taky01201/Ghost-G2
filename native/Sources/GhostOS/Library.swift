@@ -47,6 +47,8 @@ struct Convo: Codable, Identifiable, Equatable {
 
 @MainActor
 final class Library: ObservableObject {
+    /// Timer / reminder tools in ChatGPT chats (0.31.0): "set an alarm for 2pm for gym" really sets it (Timers.runTool).
+    var runTool: (String, [String: Any]) -> String = { _, _ in "not available" }
     @Published private(set) var docs: [Doc] = []
     @Published private(set) var convos: [Convo] = []
     /// Called when something the lens shows changed (a new answer...). Set by Lens.
@@ -178,7 +180,8 @@ final class Library: ObservableObject {
         Task { [c] in
             var c = c
             do {
-                let reply = try await OpenAI.chat(key: key, model: model, turns: c.turns)
+                let reply = try await OpenAI.chat(key: key, model: model, turns: c.turns,
+                                                  runTool: { [weak self] n, a in self?.runTool(n, a) ?? "not available" })
                 c.turns.append(Turn(role: "assistant", content: reply))
             } catch {
                 c.error = error.localizedDescription
@@ -249,9 +252,18 @@ enum OpenAI {
 
     /// Send the conversation (the last 40 messages) and get ChatGPT's next answer.
     /// Photos cost tokens every time, so only those in the last 6 messages go along.
-    static func chat(key: String, model: String, turns: [Turn]) async throws -> String {
+    /// `tools` + `runTool`: ChatGPT may call Ghost's timer / reminder tools; their results go back and it answers after.
+    static func chat(key: String, model: String, turns: [Turn],
+                     runTool: (@MainActor @Sendable (String, [String: Any]) -> String)? = nil) async throws -> String {
         let recent = Array(turns.suffix(40))
-        var messages: [[String: Any]] = [["role": "system", "content": system]]
+        var sys = system
+        if runTool != nil {
+            let f = DateFormatter()
+            f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
+            sys += " Now it is " + f.string(from: Date()) + " (Mark's local time). You can set a timer and reminders / alarms on his "
+                + "iPhone and glasses with the tools: when he asks for one, call the tool, then confirm in one short line."
+        }
+        var messages: [[String: Any]] = [["role": "system", "content": sys]]
         for (i, t) in recent.enumerated() {
             let fresh = i >= recent.count - 6
             var content = t.content
@@ -270,13 +282,33 @@ enum OpenAI {
                 messages.append(["role": t.role, "content": parts])
             }
         }
-        let data = try await call(key: key, path: "chat/completions", body: ["model": model, "messages": messages], timeout: 120)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let text = ((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
-        guard let answer = text?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else {
-            throw GhostError("ChatGPT sent an empty answer. Try again.")
+        var done: [String] = []
+        for _ in 0..<4 {
+            var body: [String: Any] = ["model": model, "messages": messages]
+            if runTool != nil { body["tools"] = Timers.chatTools }
+            let data = try await call(key: key, path: "chat/completions", body: body, timeout: 120)
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let msg = (json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any] else { break }
+            if let calls = msg["tool_calls"] as? [[String: Any]], !calls.isEmpty, let runTool {
+                messages.append(msg)
+                for call in calls {
+                    let fn = call["function"] as? [String: Any]
+                    let name = fn?["name"] as? String ?? ""
+                    let args = ((fn?["arguments"] as? String)?.data(using: .utf8))
+                        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                    let result = await runTool(name, args)
+                    done.append(result)
+                    messages.append(["role": "tool", "tool_call_id": call["id"] as? String ?? "", "content": result])
+                }
+                continue
+            }
+            if let answer = (msg["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty {
+                return answer
+            }
+            break
         }
-        return answer
+        if !done.isEmpty { return done.joined(separator: "\n") }   // the tool ran, ChatGPT just didn't add words
+        throw GhostError("ChatGPT sent an empty answer. Try again.")
     }
 
     /// Free check: is the key accepted and does the model exist?

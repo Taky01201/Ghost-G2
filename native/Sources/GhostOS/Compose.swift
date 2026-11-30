@@ -30,6 +30,9 @@ struct Compose: Equatable {
     /// A new item for the to-do list / a destination to search (Route).
     var todo = false
     var route = false
+    /// A timer length ("25 minutes") / an alarm ("14:00 gym").
+    var timer = false
+    var alarm = false
 }
 
 @MainActor

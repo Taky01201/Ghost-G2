@@ -700,3 +700,28 @@ Verified on the laptop (1920x1200): maximized Home, F11 full-screen Tailscale.
   PC pages: Documents (UPLOAD FILE, REMOVE), ChatGPT (list, transcript, ATTACH, SEND, Ctrl+Enter), To-do.
   Verified: PC side with a stand-in phone (state → pages filled; to-do toggle queued → fetched → done).
   NOT verified with the real phone yet (app was closed by the install).
+
+### 0.31.0 (2026-11-30): Timer + Reminders (Timers.swift, PhoneTimers.swift)
+Taki: "ask ChatGPT to set a timer for 20 min … in sleep mode under the time it displays that timer" + "an alarm to 2pm
+for the gym, a message I can see whether the glasses are asleep or not".
+- Timer (one at a time) + one-shot alarms (next time it's hh:mm), saved in timers.json. Each one is ALSO scheduled as an
+  iPhone notification ahead (ids ghost-timer / ghost-alarm-<id>; shown as a banner even when the app is open), so it
+  arrives when Ghost OS is suspended (the glasses show iPhone notifications).
+- Lens: Apps → Timer (presets 1-90 min, hold = say "25 minutes") / Alarms (+ ADD keyboard, hold = say "2pm gym",
+  tap an alarm = delete). Welcome line 4 = "TIMER 19:42 … ALARM 14:00 GYM". Sleep page: box now 472,4 104x72,
+  clock + "T-19:42" under it, a text update per second while a timer runs. Timer / Alarms screens may sleep too.
+- Ringing (Timers.check every 1 s): lens wakes, FULL layout alert (head = TIMER DONE / ALARM 14:00, text, TAP: OK),
+  any tap/swipe dismisses. More than 2 min late (app was suspended) = no lens alert, the notification already went.
+- Ghost tools: set_timer(minutes, label) / stop_timer / set_alarm(time HH:mm, label) / cancel_alarm(which);
+  open_screen timer / alarms; timer + alarms in its context. Plain ChatGPT chats still have no tools.
+- Phone: burger menu Timer / Alarms (badge = countdown / next alarm).
+- Verified: `xtool dev build` compiles; parsers tested with swift in WSL. NOT tested on the phone / G2: per-second
+  updates on the sleep page, whether the 1 s timer keeps running while the phone is locked, lens alert, notifications.
+- Same day, later (Taki: "another app called reminders … every day, week, month … ask ChatGPT: set an alarm for 2pm for
+  gym"): Alarms became REMINDERS (code still says alarm). `GhostAlarm.repeats` nil / day / weekdays / week / month;
+  repeating ones are iOS repeating calendar notifications (weekdays = 5, ids ghost-alarm-<id>-wd2..6) and `at` moves on
+  after ringing (`step`). Phone page: date + time + Repeat picker. Lens voice/keyboard parse "every day", "weekdays",
+  "every monday", "tomorrow", "friday", "monthly" (+ Hungarian). Ghost tools set_reminder(time, date, repeat, label) /
+  cancel_reminder. ChatGPT CHATS now have tools too (Timers.chatTools / runTool: set_timer, stop_timer, set_reminder,
+  cancel_reminder, list_reminders; the system prompt gets the current time). Parsers + step tested with swift in WSL;
+  installed on the iPhone. NOT tested yet: real notifications, the ChatGPT tool calls with the real model, the lens.
