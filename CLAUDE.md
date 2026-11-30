@@ -735,3 +735,14 @@ scroll mode", "every time I scroll through a page, I completely lose where I was
   loading it doesn't jump; the saved place = the top of what's shown. Up = one screen back (old top line stays in view).
   The SDK can't set the glasses' scroll position, so a new part always shows from its top.
 - Built + installed on the iPhone. NOT tested on the G2 yet.
+
+### 0.31.2 (2026-11-30): connection drops after the phone sits untouched (Taki: "sometimes it comes back, sometimes not")
+- Log (afcclient --container XTL-8T6ZQNBGKQ.com.taky.ghostos get /Documents/ghost-log.txt): real BLE drops ("Disconnected
+  RIGHT: The connection has timed out") were re-joined by the SDK within ~2 s. The ones that never came back: the log
+  just STOPS while connected (21:15:31 → next line "app start" 21:37) and no crash report = iOS closed Ghost OS in
+  the background; nothing relaunched it until Taki opened it.
+- Fix: SDK fork tag 3.5.0-dev.1545.ghost.12 = CoreBluetooth state restoration for the G2 central (restore id
+  "ghost.g2.central" + willRestoreState, logs "G2: restored by iOS after a background close"). iOS keeps the
+  connection and relaunches the app in the background on the glasses' next message; App init → autoReconnect.
+  Does NOT help after a swipe-away (force quit) from the app switcher: iOS never relaunches those.
+- Built + installed. NOT seen working yet: look for "restored by iOS" in the log after the next long idle.
