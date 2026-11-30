@@ -2,7 +2,7 @@
 //
 // Screens:  WELCOME → APPS (Documents, ChatGPT, Settings) → a document / a chat / settings.
 // Gestures (G2, Mentra SDK + our fork): swipe_down = next / down, swipe_up = previous / up, single_tap = open /
-// select, double_tap = back, long_press = the reading menu (your ">>" markers; in a chat: newest message).
+// select (nothing in a document, 0.31.1), double_tap = back, long_press = the reading menu (">>" markers; chat: newest).
 //
 // TWO LAYOUTS (0.9.0). The G2 is only fast when existing text boxes change their TEXT; a page rebuild doesn't
 // erase removed boxes, and only a full page reset (SDK fork ghost.10, a short blink) really clears the lens.
@@ -87,6 +87,9 @@ final class Lens {
     ]
     private static let picX = 88, picY = 44, picW = 400, picH = 200
     private var picturePx: CGFloat? {
+        // 0.31.1 (Taki: "there are still pages even if I'm in scroll mode"): the glasses can only scroll their own font,
+        // so Scroll always reads in Normal; the chosen picture size stays for Pages.
+        if glasses.readMode == "scroll" { return nil }
         let px = Self.textSizes.first { $0.id == glasses.docTextSize }?.px ?? 0
         return px > 0 ? px : nil
     }
@@ -894,6 +897,8 @@ final class Lens {
         let endAction = { [unowned self] in
             if case let .convo(id) = t.screen, let c = library.convo(id), !c.error.isEmpty { library.retry(id) }
         }
+        // 0.31.1 (Taki: "the tap to jump to the next marker, remove that"): a tap does nothing in a document.
+        if action == "select", case .reader = t.screen { return }
         if !scrollMode || t.picturePx != nil {
             let p = Paging.pageOf(t.pages, line: t.top)
             switch action {
@@ -908,10 +913,17 @@ final class Lens {
         // One swipe can report the end twice: ignore repeats right after a new part was loaded.
         if (action == "down" || action == "up") && Date().timeIntervalSince(t.lastPart) < 0.7 { return }
         let load = { [unowned self] (line: Int) in t.top = line; t.lastPart = Date(); moved(t) }
+        // 0.31.1 (Taki: "every time I scroll through a page, I completely lose where I was"): the next part starts with
+        // EXACTLY the lines you were looking at (the glasses show a new part from its top and we can't move that), so
+        // nothing jumps: the next swipe just carries on. Up: one screen back, the old top line stays in view.
+        // The saved place (doc.at) is then the top of what's on the lens.
+        let visible = { if case .reader = t.screen { Self.readLines } else { Self.fullLines } }()
+        // (at least 3 new lines, for parts with very long lines that barely fill one screen)
+        let next = { [unowned self] in min(t.lines.count - 1, max(t.top + 3, partEnd(t, from: t.top) - visible)) }
         switch action {
-        case "down": if !atEnd(t) { load(max(t.top + 1, partEnd(t, from: t.top) - 2)) }   // keep 2 lines of context
-        case "up": if t.top > 0 { load(partBefore(t, line: t.top + 2)) }
-        case "select": if atEnd(t) { endAction() } else { load(max(t.top + 1, partEnd(t, from: t.top) - 2)) }
+        case "down": if !atEnd(t) { load(next()) }
+        case "up": if t.top > 0 { load(max(0, t.top - (visible - 2))) }
+        case "select": if atEnd(t) { endAction() } else { load(next()) }
         default: break
         }
     }
@@ -1438,7 +1450,9 @@ final class Lens {
         if case .reader = t.screen {
             title = "CHAPTERS"
             let current = Self.textSizes.first { $0.id == glasses.docTextSize }?.label ?? "Normal"
-            items.append(ListItem(label: "TEXT SIZE: " + current.uppercased() + "  ▸") { [unowned self] in openTextSizeMenu() })
+            items.append(ListItem(label: "TEXT SIZE: " + current.uppercased() + (scrollMode && current != "Normal" ? " (PAGES ONLY)" : "") + "  ▸") {
+                [unowned self] in openTextSizeMenu()
+            })
         }
         for j in (t.jumps.isEmpty ? t.chapters : t.jumps) {
             items.append(ListItem(label: j.label) { [unowned self] in

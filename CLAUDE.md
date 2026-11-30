@@ -725,3 +725,13 @@ for the gym, a message I can see whether the glasses are asleep or not".
   cancel_reminder. ChatGPT CHATS now have tools too (Timers.chatTools / runTool: set_timer, stop_timer, set_reminder,
   cancel_reminder, list_reminders; the system prompt gets the current time). Parsers + step tested with swift in WSL;
   installed on the iPhone. NOT tested yet: real notifications, the ChatGPT tool calls with the real model, the lens.
+
+### 0.31.1 (2026-11-30): documents (Taki: "the tap to jump to the next marker, remove that", "still pages even if I'm in
+scroll mode", "every time I scroll through a page, I completely lose where I was")
+- Tap in a document does nothing now (swipes move, hold = chapters, double tap = back). Chats keep tap = follow-up.
+- Scroll mode ignores the picture text sizes (`picturePx` = nil): the glasses can only scroll their own font, so a small
+  size + Scroll fell back to picture PAGES. The size stays for Pages; the chapters menu says "(PAGES ONLY)".
+- Scroll parts overlap by a whole screen: the next part starts with exactly the lines on the lens (min +3 lines), so
+  loading it doesn't jump; the saved place = the top of what's shown. Up = one screen back (old top line stays in view).
+  The SDK can't set the glasses' scroll position, so a new part always shows from its top.
+- Built + installed on the iPhone. NOT tested on the G2 yet.
